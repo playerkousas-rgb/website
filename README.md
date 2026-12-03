@@ -68,7 +68,7 @@ node scripts/check-icon-set.mjs --html
 | `package.json` | 極簡腳本：`npm run check`／`build`／`preview` —— **刻意零 dependencies** |
 | `vercel.json` | 鎖死部署設定（framework null／build `npm run build`／輸出＝根目錄），唔靠 Vercel 自動偵測 |
 | `.vercelignore` / `.gitignore` | 部署／commit 排除清單 —— 防死重上傳 Vercel（**test/、scripts/ 唔准擋**，build 閘門用得到） |
-| `migrations/` | 手動執行嘅 SQL 升級（唔會上線，`.vercelignore` 已擋）；投稿相關見 `20260925-submission-contact.sql`；訪客統計見 `20261004-analytics.sql`；已下架名單見 `20261119-retired-apps.sql` |
+| `migrations/` | 手動執行嘅 SQL 升級（唔會上線，`.vercelignore` 已擋）；投稿相關見 `20260925-submission-contact.sql`；訪客統計見 `20261004-analytics.sql`；已下架名單見 `20261119-retired-apps.sql`；成員角色見 `20261203-store-roles.sql` |
 | `scripts/` | `lint.js`（防增肥＋**圖標標準**守護）＋ `verify-assets.js`（部署清單核對）＋ `make-icons.sh`（一次過出 9 個圖標），零依賴 |
 | `AUDIT.md` | 對照 readme（真理倉）嘅審閱報告：五大鐵律、G11 圖標標準、差距與優先次序 |
 | `DESIGN.md` | ⭐ 設計語言唯一真理（顏色 40/30/20/10、字階 6 級、圓角 2 級、禁止清單）—— 改 UI 之前必讀 |
@@ -463,8 +463,77 @@ const SUPABASE_CONFIG = {
 ## Admin 帳號同密碼備忘
 
 - 密碼**唔喺**靜態代碼入面，喺 Supabase 用戶資料庫，同部署無關。
-- 共用帳號：所有人都用同一個（`ai@skwscout.org.hk`），登入頁自動預填，只打密碼。
+- 預設共用管理員帳號：`ai@skwscout.org.hk`（`#admin` 打 PIN 登入）。
 - 收回權限 = 改密碼（舊 session 約 1 小時內自動到期）。
+- 想加「只睇唔改、冇統計」嘅人？見下面「成員角色」。
+
+## 成員角色（viewer／editor／analyst）
+
+同一個網站、同一個 Supabase，可以開多個**有部分權限**嘅帳戶。
+角色唔係前端自己寫死，而係存喺 Supabase Auth 嘅 `app_metadata.role`；
+真正嘅界線喺 RLS（資料庫層），前端只係唔顯示唔應該見嘅掣。
+
+| 角色 | 睇目錄 | 睇隱藏項目 | 改目錄／審核投稿 | 睇統計 | 備份／還原／重設 |
+|---|---|---|---|---|---|
+| `admin` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `editor` | ✅ | ✅ | ✅ | ❌ | ❌ |
+| `analyst` | ✅（只已上架） | ❌ | ❌ | ✅ | ❌ |
+| `viewer` | ✅ | ✅ | ❌ | ❌ | ❌ |
+| 匿名訪客 | ✅（只已上架） | ❌ | ❌ | ❌ | ❌ |
+
+`viewer` 就係「**睇晒但唔可以管理、唔可以睇統計**」：登入後公開版面會顯示
+全部分頁（包括後台未開放嘅）同所有 `visible = false` 嘅項目；
+但 RLS 唔會放行任何寫入，`get_site_analytics()` 亦會直接 `raise '未獲授權'`。
+
+### 一次性設定
+
+1. 喺 Supabase SQL Editor 執行 `migrations/20261203-store-roles.sql`
+   （可重跑；唔會刪資料，亦唔會將隱藏項目變成公開）。
+2. Dashboard → **Authentication → Users → Add user**，建立成員帳戶
+   （勾 Auto-confirm）。建議每位成員一個帳戶，唔好共用。
+3. 同一頁嘅 **Raw App Meta Data** 填：
+
+   ```json
+   { "role": "viewer" }
+   ```
+
+   角色只可以喺呢度（或 service role）改；`user_metadata` 用戶自己改得，**唔可以**用嚟做權限。
+4. Dashboard → Authentication → Providers → Email → **關閉公開註冊**
+   （就算有人自己註冊，冇角色都讀唔到隱藏項目、寫唔到任何嘢）。
+5. 成員去 `https://<你嘅網域>/#member` 用**電郵＋密碼**登入
+   （底欄亦有一個細小嘅「成員登入」掣）。管理員仍然用 `#admin`＋PIN。
+
+### 行為細節
+
+- **viewer 登入後**：分頁開關當全部開放；`visible = false` 當公開；
+  完全冇項目嘅空白分頁會收埋。`?app=<slug>` 亦開得到隱藏項目。
+- **admin／editor 登入後**：公開版面維持原狀（唔會因為登入咗就見到未上架項目）；
+  隱藏項目照舊喺 `#admin` →「總覽」睇。
+- **viewer 撳 `#admin`**：唔會彈登入框，會顯示「呢個帳戶只可以睇公開目錄」，可以登出。
+- **統計**：任何已登入成員嘅瀏覽**唔會**計入公開訪客數（唔想自己人巡舖溝淡數字）；
+  但仍然可以正常收藏／讚好／點擊。
+- **改角色之後要重新登入**：JWT 會 cache，最多 1 小時後先更新。
+- **登入狀態**：session 存喺 `sessionStorage`（同管理員一樣），關閉分頁／PWA 之後要再登入。
+  想「記住我」就要另外改 auth storage（未做，避免共用裝置長期留住 session）。
+- 直接分享 `https://<你嘅網域>/#member` 就得，唔使經底欄個掣。
+
+### 驗收（Supabase SQL Editor 或 REST）
+
+```sql
+-- 睇角色
+select email, raw_app_meta_data->>'role' as role from auth.users order by created_at;
+
+-- viewer 登入後，apps 應該見到全部（含 hidden）；
+-- 匿名用 anon key 查，只會見到 visible = true：
+--   curl "$SUPABASE_URL/rest/v1/apps?select=name,visible" -H "apikey: $ANON_KEY"
+
+-- viewer 帳戶 call 統計應該報「未獲授權」
+select public.get_site_analytics();
+```
+
+> ⚠️ 前端 gating 只係 UX；唔好為咗「方便」而將 RLS policy 改做 `using (true)`。
+> 所有新 policy 都應該用 `can_edit_catalogue()`／`can_view_stats()`／`can_view_hidden()`
+> 三個 helper，唔好再直接比對 email。
 
 ## 2026-09 商店升級：分類、排行榜、社群投稿
 

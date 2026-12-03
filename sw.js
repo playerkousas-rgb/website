@@ -37,6 +37,8 @@
 //            後台可填 slug（留空 fallback 用 id）
 //      v44 = 深色主題再提亮一級（底色 #12141c → #1f2430、卡面 #1d2231 → #2b3141，
 //            因為用戶話「深色版太暗」)；theme-color／manifest 底色同 --bg 綁定，lint 驗一致
+//      v51 = 成員角色（viewer／editor／analyst）：viewer 登入後睇晒隱藏項目，
+//            但改唔到資料、睇唔到統計；角色存喺 Supabase app_metadata
 //      v43 = 色版活潑化（對象係青少年）：6 隻分類色（貨架／卡片／chip／底欄）、
 //            頂部彩色條、排行榜金銀銅、深色底提亮；預設主題跟系統
 //      v42 = 全站圖示去 emoji 化：一套 24px 線稿圖標（store.js ICON_PATHS／svgIcon）
@@ -53,7 +55,7 @@
 //      v50 = 修 iPhone 上 ✕ 縮入狀態欄（WiFi／電量）撳唔到：彈窗、詳情 sheet、
 //            設定／分享 modal 全部扣住 safe-area（dvh + margin），
 //            ＋ syncSafeInsets() 實測 env()，量到 0 就補保守值
-const CACHE = 'scout-tools-v50';
+const CACHE = 'scout-tools-v51';
 const ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/store.js', '/admin.js', '/app.js', '/market.js', '/market.css', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
