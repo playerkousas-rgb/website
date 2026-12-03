@@ -34,6 +34,12 @@
 --   ⑤ 改 VIEWER_PW／角色之後要重新登入（JWT cache，最多 1 小時）
 -- 進階 editor／analyst：Users → Raw App Meta Data { "role": "editor" }，
 --   再用 /#member 嘅「用電郵登入」。
+--
+-- 常見問題：
+--   「更新完之後管理系統少咗一批 APP」→ 幾乎一定係 admin 帳戶冇 app_metadata.role，
+--   而 RLS 只認 role。本檔案嘅 can_edit_catalogue()／can_view_hidden() 已經同時
+--   接受 email 白名單（is_store_admin()），所以照跑一次就復原；另外建議喺
+--   Users → ai@skwscout.org.hk → Raw App Meta Data 設 { "role": "admin" }。
 
 begin;
 
@@ -77,12 +83,15 @@ as $$
       or coalesce(auth.jwt()->>'email' = 'ai@skwscout.org.hk', false)
 $$;
 
+-- ⚠️ 一定要包埋 is_store_admin()（email 白名單）：
+--    否則未設 app_metadata.role 嘅舊 admin 會突然寫唔到、亦睇唔到隱藏列。
 create or replace function public.can_edit_catalogue()
 returns boolean
 language sql
 stable
 as $$
   select public.store_role() in ('admin', 'editor')
+      or public.is_store_admin()
 $$;
 
 create or replace function public.can_view_stats()
@@ -94,12 +103,15 @@ as $$
 $$;
 
 -- 只有 admin／editor／viewer 睇到隱藏列；analyst 只做統計，唔會順便睇晒目錄
+-- 同樣要包 is_store_admin()：admin 一定要見到 visible = false 嘅列，
+-- 否則管理系統會「唔見咗」一大批隱藏項目。
 create or replace function public.can_view_hidden()
 returns boolean
 language sql
 stable
 as $$
   select public.store_role() in ('admin', 'editor', 'viewer')
+      or public.is_store_admin()
       or public.is_store_viewer()
 $$;
 
