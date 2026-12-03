@@ -224,6 +224,6 @@ console.log("✓ index.html / app.js：成員入口、路由、角色先於統�
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
 
-  console.log("✓ 成員 PIN：store_me() fallback、VIEWER_PW 驗證、唔會漏 Supabase 密碼");
+  console.log("✓ 成員 PIN：store_me() fallback、免 env 直換 session、VIEWER_PW 驗證");
   console.log("\n✅ roles 測試全部通過");
 })().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -630,8 +630,9 @@ const MEMBER = {
     </div>`;
   },
 
-  /* viewer 成員密碼：POST /api/admin-login（伺服器驗證 VIEWER_PW，
-     再用固定 viewer 帳戶換 session）。PIN 同 Supabase 密碼都唔會落前端。 */
+  /* viewer 成員密碼：POST /api/admin-login。
+     有設 VIEWER_PW 就由伺服器驗 PIN；冇設就直接用輸入嘅密碼換 viewer session。
+     真實 Supabase 密碼永遠唔會落前端。 */
   async loginPin() {
     const err = document.getElementById("m-err");
     const btn = document.getElementById("m-login-pin");
