@@ -822,7 +822,17 @@ async function loadStoreRole(force) {
   if (!sb) { STORE_ROLE = ""; _roleLoaded = true; return STORE_ROLE; }
   try {
     const { data } = await sb.auth.getSession();
-    STORE_ROLE = roleFromSession(data && data.session);
+    const session = data && data.session;
+    STORE_ROLE = roleFromSession(session);
+    // 成員 PIN 帳戶（viewer@…）冇 app_metadata.role：問資料庫拎有效角色。
+    // 唔信 localStorage／前端自稱 —— store_me() 係按 JWT 嘅 email／metadata 即場判斷。
+    if (session && !STORE_ROLE && typeof sb.rpc === "function") {
+      try {
+        const { data: me } = await sb.rpc("store_me");
+        const r = String(me || "").toLowerCase();
+        if (STORE_ROLES.includes(r)) STORE_ROLE = r;
+      } catch { /* 未跑 migration 就當冇角色，下面會提示 */ }
+    }
   } catch { STORE_ROLE = ""; }
   _roleLoaded = true;
   return STORE_ROLE;

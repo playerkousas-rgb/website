@@ -469,9 +469,14 @@ const SUPABASE_CONFIG = {
 
 ## 成員角色（viewer／editor／analyst）
 
-同一個網站、同一個 Supabase，可以開多個**有部分權限**嘅帳戶。
-角色唔係前端自己寫死，而係存喺 Supabase Auth 嘅 `app_metadata.role`；
-真正嘅界線喺 RLS（資料庫層），前端只係唔顯示唔應該見嘅掣。
+同一個網站、同一個 Supabase，可以開**有部分權限**嘅帳戶。
+角色嘅真相喺資料庫（RLS），前端只係唔顯示唔應該見嘅掣。
+
+`viewer` 最簡單嘅開法係「**成員密碼**」：
+喺 Supabase 開一個固定帳戶 `viewer@skwscout.org.hk`，將佢嘅密碼當成員密碼；
+成員喺 `/#member` 打密碼就登入 —— **唔使入 Dashboard 改 metadata，亦唔使加 Vercel env**。
+想「成員密碼」同 Supabase 密碼分開，先至加 `VIEWER_PW`／`VIEWER_AUTH_PASSWORD`。
+進階角色（editor／analyst）先用 `app_metadata.role`。
 
 | 角色 | 睇目錄 | 睇隱藏項目 | 改目錄／審核投稿 | 睇統計 | 備份／還原／重設 |
 |---|---|---|---|---|---|
@@ -485,23 +490,45 @@ const SUPABASE_CONFIG = {
 全部分頁（包括後台未開放嘅）同所有 `visible = false` 嘅項目；
 但 RLS 唔會放行任何寫入，`get_site_analytics()` 亦會直接 `raise '未獲授權'`。
 
-### 一次性設定
+### 一次性設定（viewer，最簡單）
 
 1. 喺 Supabase SQL Editor 執行 `migrations/20261203-store-roles.sql`
    （可重跑；唔會刪資料，亦唔會將隱藏項目變成公開）。
-2. Dashboard → **Authentication → Users → Add user**，建立成員帳戶
-   （勾 Auto-confirm）。建議每位成員一個帳戶，唔好共用。
-3. 同一頁嘅 **Raw App Meta Data** 填：
+2. Dashboard → **Authentication → Users → Add user**：
+   - Email：`viewer@skwscout.org.hk`（固定；同 SQL／`api/admin-login.js` 一致）
+   - Password：**你畀成員嘅「成員密碼」**（建議 8+ 字元）
+   - 勾 **Auto-confirm user**
+3. 完成 —— **唔使加任何 Vercel 環境變數**。
+4. 成員去 `https://<你嘅網域>/#member`，只打**成員密碼**就登入
+   （底欄亦有一個細小嘅「成員登入」掣）。管理員仍然用 `#admin`＋PIN。
+5. （建議）Dashboard → Authentication → Providers → Email → **關閉公開註冊**。
+   就算有人自己註冊，冇角色都讀唔到隱藏項目、寫唔到任何嘢。
+
+> 🔐 呢個做法係「Supabase 帳戶密碼 = 成員密碼」：成員只知道共用密碼，
+> 但角色永遠係 viewer，寫唔到嘢、睇唔到統計。
+> 想 Supabase 密碼保密（成員只知 PIN），就喺 Vercel 加：
+>
+> | 變數 | 值 |
+> | --- | --- |
+> | `VIEWER_PW` | 成員打嘅 PIN（建議 8+ 字元） |
+> | `VIEWER_AUTH_PASSWORD` | 第 2 步嘅 Supabase 密碼（成員唔會見到） |
+>
+> 換密碼 = 改 Supabase 用戶密碼（如用 `VIEWER_PW` 就改 env＋redeploy）。
+> 想逐個人分開帳戶／審計邊個改過嘢，先用下面嘅進階角色。
+
+### 進階角色（editor／analyst）
+
+1. Dashboard → Authentication → Users → Add user（Auto-confirm）。
+2. 該用戶 **Raw App Meta Data** 填：
 
    ```json
-   { "role": "viewer" }
+   { "role": "editor" }
    ```
 
+   可用值：`admin`、`editor`、`analyst`、`viewer`。
    角色只可以喺呢度（或 service role）改；`user_metadata` 用戶自己改得，**唔可以**用嚟做權限。
-4. Dashboard → Authentication → Providers → Email → **關閉公開註冊**
-   （就算有人自己註冊，冇角色都讀唔到隱藏項目、寫唔到任何嘢）。
-5. 成員去 `https://<你嘅網域>/#member` 用**電郵＋密碼**登入
-   （底欄亦有一個細小嘅「成員登入」掣）。管理員仍然用 `#admin`＋PIN。
+3. 去 `/#member` → 撳「用電郵登入」，輸入電郵＋密碼。
+4. 改角色之後要重新登入（JWT cache，最多 1 小時）。
 
 ### 行為細節
 
@@ -510,9 +537,11 @@ const SUPABASE_CONFIG = {
 - **admin／editor 登入後**：公開版面維持原狀（唔會因為登入咗就見到未上架項目）；
   隱藏項目照舊喺 `#admin` →「總覽」睇。
 - **viewer 撳 `#admin`**：唔會彈登入框，會顯示「呢個帳戶只可以睇公開目錄」，可以登出。
+- **成員 PIN 帳戶**：`viewer@skwscout.org.hk` 冇 `app_metadata.role`，前端會 call
+  `store_me()` 由資料庫確認角色；唔會信 localStorage 自稱。
 - **統計**：任何已登入成員嘅瀏覽**唔會**計入公開訪客數（唔想自己人巡舖溝淡數字）；
   但仍然可以正常收藏／讚好／點擊。
-- **改角色之後要重新登入**：JWT 會 cache，最多 1 小時後先更新。
+- **改角色／改 `VIEWER_PW` 之後要重新登入**：JWT 會 cache，最多 1 小時後先更新。
 - **登入狀態**：session 存喺 `sessionStorage`（同管理員一樣），關閉分頁／PWA 之後要再登入。
   想「記住我」就要另外改 auth storage（未做，避免共用裝置長期留住 session）。
 - 直接分享 `https://<你嘅網域>/#member` 就得，唔使經底欄個掣。
@@ -520,8 +549,11 @@ const SUPABASE_CONFIG = {
 ### 驗收（Supabase SQL Editor 或 REST）
 
 ```sql
--- 睇角色
+-- 睇角色（進階角色用 app_metadata；viewer PIN 帳戶靠 email）
 select email, raw_app_meta_data->>'role' as role from auth.users order by created_at;
+
+-- 登入後問自己角色（viewer PIN 帳戶應該回 viewer）
+select public.store_me();
 
 -- viewer 登入後，apps 應該見到全部（含 hidden）；
 -- 匿名用 anon key 查，只會見到 visible = true：
@@ -624,6 +656,8 @@ curl -s -X POST http://127.0.0.1:8080/api/notify-admin -H 'content-type: applica
    | `SUPABASE_ANON_KEY` | 與 store.js 相同的公開 anon key |
    | `ADMIN_EMAIL` | `ai@skwscout.org.hk` |
    | `ADMIN_AUTH_PASSWORD` | 第 2 步的真實強密碼，只放伺服器環境變數，切勿提交到 Git |
+   | `VIEWER_PW` | （選填）成員 PIN；唔設就將 viewer 帳戶嘅 Supabase 密碼當成員密碼（見「成員角色」） |
+   | `VIEWER_AUTH_PASSWORD` | （選填）`viewer@skwscout.org.hk` 嘅 Supabase 密碼；設咗 `VIEWER_PW` 但兩者唔同先用 |
 
    投稿通知（`/api/notify-admin`）另外有 4 個**選填**變數，見下方「📮 投稿 → Scout Admin 登記＋電郵通知」。
 

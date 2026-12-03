@@ -16,15 +16,24 @@
 --   analyst = 只睇統計；冇目錄寫入、睇唔到隱藏列
 --   viewer  = 睇晒目錄（含隱藏）；冇寫入、冇統計
 --
+-- 另外支援「成員 PIN」帳戶（最容易設定，唔使入 Dashboard 改 metadata）：
+--   固定帳戶 viewer@skwscout.org.hk，角色由 email 判斷。
+--   Vercel env VIEWER_PW 只係「登入密碼」，由 /api/admin-login 喺伺服器驗證；
+--   前端永遠唔會見到 Supabase 密碼。
+--
 -- 前置（按次序跑咗先）：
 --   20260924-market.sql、20261004-analytics.sql、
 --   20261022-share-modes.sql、20261119-retired-apps.sql
 -- 可重跑：全部 create or replace／drop policy if exists。
--- 跑完之後：
---   ① Dashboard → Authentication → Providers → Email → 關閉公開註冊
---   ② 開一個成員帳戶，Raw App Meta Data 填 { "role": "viewer" }
---   ③ 用該帳戶去 https://<站>/#member 登入
---   ④ 改完角色要重新登入（JWT 會 cache 住，最多 1 小時）
+-- 跑完之後（viewer 最簡單，唔使改 metadata）：
+--   ① Authentication → Users → Add user：viewer@skwscout.org.hk（勾 Auto-confirm）
+--   ② 唔使加 Vercel env：上面個 Supabase 密碼就係「成員密碼」
+--      （想分開就加 VIEWER_PW ＋ VIEWER_AUTH_PASSWORD；詳見 README）
+--   ③ 成員去 https://<站>/#member 打成員密碼
+--   ④ （建議）Authentication → Providers → Email → 關閉公開註冊
+--   ⑤ 改 VIEWER_PW／角色之後要重新登入（JWT cache，最多 1 小時）
+-- 進階 editor／analyst：Users → Raw App Meta Data { "role": "editor" }，
+--   再用 /#member 嘅「用電郵登入」。
 
 begin;
 
@@ -39,6 +48,15 @@ as $$
   select lower(coalesce(auth.jwt()->'app_metadata'->>'role', ''))
 $$;
 
+-- 成員 PIN 帳戶（email 同 /api/admin-login.js 嘅 VIEWER_EMAIL 一致）
+create or replace function public.is_store_viewer()
+returns boolean
+language sql
+stable
+as $$
+  select coalesce(auth.jwt()->>'email' = 'viewer@skwscout.org.hk', false)
+$$;
+
 -- 有任何一個已知角色 = 團隊成員（匿名同「登入咗但冇角色」都唔算）
 create or replace function public.is_store_member()
 returns boolean
@@ -46,6 +64,7 @@ language sql
 stable
 as $$
   select public.store_role() in ('admin', 'editor', 'analyst', 'viewer')
+      or public.is_store_viewer()
 $$;
 
 -- 保留原本 email 白名單：舊 admin 帳戶未設 role 都照入得，唔會鎖死自己
@@ -81,7 +100,26 @@ language sql
 stable
 as $$
   select public.store_role() in ('admin', 'editor', 'viewer')
+      or public.is_store_viewer()
 $$;
+
+-- 前端問「我而家係咩角色？」：唔信 localStorage，角色由 DB 按 JWT 決定。
+-- viewer PIN 帳戶冇 app_metadata.role，就係靠呢個 function 認出嚟。
+create or replace function public.store_me()
+returns text
+language sql
+stable
+as $$
+  select case
+    when public.store_role() in ('admin', 'editor', 'analyst', 'viewer') then public.store_role()
+    when public.is_store_admin() then 'admin'
+    when public.is_store_viewer() then 'viewer'
+    else ''
+  end
+$$;
+
+revoke all on function public.store_me() from public;
+grant execute on function public.store_me() to anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════
 -- 2) 目錄讀取
@@ -219,3 +257,4 @@ commit;
 -- 用 viewer 帳戶登入後，apps 查詢應該見到上面嗰個數目；
 -- 用匿名（anon key）查，只會見到 visible = true 嘅列 —— 呢個就係「登入先睇到」嘅保證。
 -- 統計：用 viewer 帳戶 call public.get_site_analytics() 應該 raise '未獲授權'。
+-- 角色：select public.store_me();  -- 登入後應該回 viewer／admin／editor／analyst

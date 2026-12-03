@@ -499,12 +499,14 @@ const ADMIN = {
 };
 
 /* ── 成員登入（#member）────────────────────────────────────
-   viewer：可以睇晒全部分頁同隱藏項目，但改唔到任何資料、睇唔到統計。
-   editor／analyst 亦可以由呢度登入（之後轉去 #admin）。
-   用 Supabase Auth 電郵＋密碼，角色由 app_metadata.role 決定
-   （見 migrations/20261203-store-roles.sql）。
+   viewer：輸入「成員密碼」→ /api/admin-login 喺伺服器驗證 VIEWER_PW，
+   再用固定 viewer 帳戶換 session。前端永遠見唔到 Supabase 密碼，
+   亦唔需要入 Supabase Dashboard 改 metadata。
+   editor／analyst 可以撳「用電郵登入」用 Supabase Auth（角色 app_metadata）。
+   角色由 migrations/20261203-store-roles.sql 定義。
    ⚠️ 前端只負責顯示；真正嘅權限由 RLS 鎖死。 */
 const MEMBER = {
+  mode: "pin", // "pin" = viewer 成員密碼；"email" = editor／analyst 電郵登入
   async render() {
     const el = document.getElementById("admin-content");
     if (!el) return;
@@ -525,33 +527,77 @@ const MEMBER = {
       el.innerHTML = this.statusHTML(role);
       return;
     }
-    el.innerHTML = this.loginHTML();
-    const pass = document.getElementById("m-pass");
-    if (pass) pass.addEventListener("keydown", (e) => { if (e.key === "Enter") MEMBER.login(); });
-    const mail = document.getElementById("m-email");
-    if (mail) mail.focus();
+    this.mode = "pin";
+    this.renderLogin();
   },
 
-  loginHTML() {
+  renderLogin() {
+    const el = document.getElementById("admin-content");
+    if (!el) return;
+    el.innerHTML = this.mode === "email" ? this.emailLoginHTML() : this.pinLoginHTML();
+    const input = document.getElementById(this.mode === "email" ? "m-email" : "m-pin");
+    if (input) input.focus();
+    const pass = document.getElementById("m-pass") || document.getElementById("m-pin");
+    if (pass) pass.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      if (MEMBER.mode === "email") MEMBER.loginEmail(); else MEMBER.loginPin();
+    });
+  },
+
+  switchTo(mode) {
+    this.mode = mode === "email" ? "email" : "pin";
+    this.renderLogin();
+  },
+
+  pinLoginHTML() {
     return `
     <div class="login-wrap">
     <div class="admin-card">
       <div class="admin-head">
         <img class="admin-logo" src="/icons/icon-192.png" alt="" />
-        <h2>${svgIcon("users")} 成員登入</h2>
+        <h2>${svgIcon("lock")} 成員登入</h2>
       </div>
       <p style="font-size:13px;color:var(--muted);margin:4px 0 12px;line-height:1.5">
-        成員帳戶登入後可以睇到全部分頁同未公開項目；但唔可以修改資料，亦冇統計。
+        輸入管理員提供嘅成員密碼，就可以睇到全部分頁同未公開項目；
+        但唔可以修改資料，亦冇統計。
+      </p>
+      <div class="admin-lbl">成員密碼</div>
+      <input id="m-pin" type="password" style="width:100%" placeholder="••••••••" autocomplete="current-password" />
+      <div class="admin-actions" style="margin-top:16px">
+        <button class="mini-btn primary full" id="m-login-pin" onclick="MEMBER.loginPin()">${svgIcon("lock")} 登入</button>
+        <button class="mini-btn full" onclick="MEMBER.back()">返回展示櫃</button>
+      </div>
+      <div id="m-err" style="color:var(--danger);font-size:13px;margin-top:10px;min-height:1.2em"></div>
+      <div style="text-align:center;margin-top:10px">
+        <button type="button" class="mini-btn" onclick="MEMBER.switchTo('email')">用電郵登入（編輯／統計帳戶）</button>
+      </div>
+    </div>
+    </div>`;
+  },
+
+  emailLoginHTML() {
+    return `
+    <div class="login-wrap">
+    <div class="admin-card">
+      <div class="admin-head">
+        <img class="admin-logo" src="/icons/icon-192.png" alt="" />
+        <h2>${svgIcon("users")} 電郵登入</h2>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin:4px 0 12px;line-height:1.5">
+        呢個係 editor／analyst 帳戶用嘅登入。一般成員請用「成員密碼」。
       </p>
       <div class="admin-lbl">Email / 電郵</div>
       <input id="m-email" type="email" style="width:100%" placeholder="you@example.com" autocomplete="username" />
       <div class="admin-lbl" style="margin-top:10px">Password / 密碼</div>
       <input id="m-pass" type="password" style="width:100%" placeholder="••••••••" autocomplete="current-password" />
       <div class="admin-actions" style="margin-top:16px">
-        <button class="mini-btn primary full" id="m-login" onclick="MEMBER.login()">${svgIcon("lock")} 登入</button>
+        <button class="mini-btn primary full" id="m-login-email" onclick="MEMBER.loginEmail()">${svgIcon("lock")} 登入</button>
         <button class="mini-btn full" onclick="MEMBER.back()">返回展示櫃</button>
       </div>
       <div id="m-err" style="color:var(--danger);font-size:13px;margin-top:10px;min-height:1.2em"></div>
+      <div style="text-align:center;margin-top:10px">
+        <button type="button" class="mini-btn" onclick="MEMBER.switchTo('pin')">用成員密碼登入</button>
+      </div>
     </div>
     </div>`;
   },
@@ -584,9 +630,46 @@ const MEMBER = {
     </div>`;
   },
 
-  async login() {
+  /* viewer 成員密碼：POST /api/admin-login（伺服器驗證 VIEWER_PW，
+     再用固定 viewer 帳戶換 session）。PIN 同 Supabase 密碼都唔會落前端。 */
+  async loginPin() {
     const err = document.getElementById("m-err");
-    const btn = document.getElementById("m-login");
+    const btn = document.getElementById("m-login-pin");
+    const password = (document.getElementById("m-pin")?.value || "");
+    if (!password) {
+      if (err) err.textContent = "請輸入成員密碼";
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/admin-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account: "viewer", password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "登入失敗");
+      const sb = getSB();
+      if (!sb) throw new Error("登入服務未能載入，請連線後重試。");
+      const { error } = await sb.auth.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+      if (error) throw error;
+      const role = (typeof loadStoreRole === "function") ? await loadStoreRole(true) : "";
+      if (!role) {
+        await sb.auth.signOut();
+        if (typeof resetStoreRole === "function") resetStoreRole();
+        throw new Error("登入成功但角色未生效：請確認已執行 migrations/20261203-store-roles.sql。");
+      }
+      this.reloadHome();
+    } catch (e) {
+      if (err) err.textContent = e.message || "登入失敗";
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  /* editor／analyst 用 Supabase Auth 電郵＋密碼；角色由 app_metadata.role 決定。 */
+  async loginEmail() {
+    const err = document.getElementById("m-err");
+    const btn = document.getElementById("m-login-email");
     const email = (document.getElementById("m-email")?.value || "").trim();
     const password = document.getElementById("m-pass")?.value || "";
     if (!email || !password) {
@@ -606,13 +689,18 @@ const MEMBER = {
         throw new Error("此帳戶未獲授權。請聯絡管理員開通角色（app_metadata.role）。");
       }
       const panel = role === "admin" || role === "editor" || role === "analyst";
-      // 重新載入：用新 JWT 重新 fetch，viewer 先會見到隱藏項目
+      // 重新載入：用新 JWT 重新 fetch
       history.replaceState(null, "", location.pathname + location.search + (panel ? "#admin" : ""));
       location.reload();
     } catch (e) {
       if (err) err.textContent = e.message || "登入失敗";
       if (btn) btn.disabled = false;
     }
+  },
+
+  reloadHome() {
+    history.replaceState(null, "", location.pathname + location.search);
+    location.reload();
   },
 
   async logout() {

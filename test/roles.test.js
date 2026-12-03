@@ -27,6 +27,10 @@ assert.match(sql, /create or replace function public\.is_store_member\(\)/i, "�
 assert.match(sql, /create or replace function public\.can_edit_catalogue\(\)/i, "要有 can_edit_catalogue()");
 assert.match(sql, /create or replace function public\.can_view_stats\(\)/i, "要有 can_view_stats()");
 assert.match(sql, /create or replace function public\.can_view_hidden\(\)/i, "要有 can_view_hidden()");
+assert.match(sql, /create or replace function public\.is_store_viewer\(\)/i, "要有 is_store_viewer()（成員 PIN 帳戶）");
+assert.match(sql, /create or replace function public\.store_me\(\)/i, "要有 store_me()（前端問角色）");
+assert.match(sql, /viewer@skwscout\.org\.hk/, "viewer 帳戶 email 要同 api/admin-login.js 一致");
+assert.match(sql, /can_view_hidden\(\)[\s\S]{0,260}is_store_viewer\(\)/i, "can_view_hidden() 要認得成員 PIN 帳戶");
 
 // 舊 admin 帳戶唔可以因為加角色而被鎖死
 assert.match(sql, /ai@skwscout\.org\.hk/, "is_store_admin() 要保留原本 email 白名單");
@@ -85,7 +89,7 @@ const ctx = {
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(storeSrc + "\n;this.__store = { roleFromSession, applyMemberCatalogueView, loadStoreRole, isMember, canEditCatalogue, canViewStats, canViewHidden };", ctx);
+vm.runInContext(storeSrc + "\n;this.__store = { roleFromSession, applyMemberCatalogueView, loadStoreRole, resetStoreRole, isMember, canEditCatalogue, canViewStats, canViewHidden };", ctx);
 const S = ctx.__store;
 
 assert.equal(S.roleFromSession(null), "", "未登入 → 冇角色");
@@ -136,8 +140,11 @@ console.log("✓ store.js：角色解析、viewer 睇晒、analyst 只統計");
 /* ── 3) admin.js：成員登入＋角色 gating ─────────────────────── */
 assert.match(adminSrc, /function isMemberRoute\(\)/, "要有 #member 路由");
 assert.match(adminSrc, /const MEMBER = \{/, "要有 MEMBER 登入物件");
-assert.match(adminSrc, /signInWithPassword/, "成員登入要用 Supabase Auth 電郵＋密碼");
+assert.match(adminSrc, /signInWithPassword/, "editor／analyst 仍然可以用 Supabase Auth 電郵＋密碼");
 assert.match(adminSrc, /app_metadata\.role/, "要把角色來源寫清楚（app_metadata.role）");
+assert.match(adminSrc, /account: "viewer"/, "成員 PIN 登入要經 /api/admin-login（唔好將 PIN 寫入前端邏輯）");
+assert.match(adminSrc, /MEMBER\.loginPin\(\)/, "要有成員 PIN 登入方法");
+assert.match(adminSrc, /VIEWER_PW/, "要講清楚成員 PIN 由 VIEWER_PW 環境變數提供");
 assert.match(adminSrc, /this\.canEdit = role === "admin" \|\| role === "editor"/, "後台要分 canEdit");
 assert.match(adminSrc, /this\.canStats = role === "admin" \|\| role === "analyst"/, "後台要分 canStats");
 assert.match(adminSrc, /if \(ADMIN\.denied\) \{\s*el\.innerHTML = deniedHTML\(\)/, "viewer 入 #admin 要見到「只可以睇」提示，唔好彈登入框");
@@ -154,4 +161,69 @@ assert.match(appSrc, /await loadStoreRole\(\);[\s\S]{0,200}trackSiteVisit\(\)/, 
 
 console.log("✓ index.html / app.js：成員入口、路由、角色先於統計載入");
 
-console.log("\n✅ roles 測試全部通過");
+/* ── 5) 成員 PIN 帳戶：store_me() fallback ＋ /api/admin-login ── */
+(async () => {
+  // store.js：session 冇 app_metadata.role 時，問 store_me() 拎角色
+  ctx.getSB = () => ({
+    auth: { getSession: async () => ({ data: { session: { user: { email: "viewer@skwscout.org.hk", app_metadata: {} } } } }) },
+    rpc: async (name) => { assert.equal(name, "store_me", "角色 fallback 要 call store_me()"); return { data: "viewer" }; }
+  });
+  assert.equal(await S.loadStoreRole(true), "viewer", "成員 PIN 帳戶要靠 store_me() 認出 viewer");
+  assert.equal(S.canViewHidden(), true);
+  assert.equal(S.canEditCatalogue(), false);
+  assert.equal(S.canViewStats(), false);
+  S.resetStoreRole();
+
+  // /api/admin-login：viewer 用 VIEWER_PW，唔使 ADMIN_PIN
+  const handler = require("../api/admin-login");
+  const originalFetch = global.fetch;
+  const mkRes = () => ({ headers: {}, status(c) { this.code = c; return this; }, setHeader(k, v) { this.headers[k] = v; return this; }, send(b) { this.body = JSON.parse(b); } });
+  const req = async (body) => {
+    const res = mkRes();
+    await handler({ method: "POST", headers: { host: "preview.example", origin: "https://preview.example", "x-forwarded-for": "viewer-test" }, body }, res);
+    return res;
+  };
+  const saved = { ...process.env };
+  delete process.env.ADMIN_PIN;
+  delete process.env.ADMIN_EMAIL;
+  delete process.env.ADMIN_AUTH_PASSWORD;
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_ANON_KEY = "test";
+  delete process.env.VIEWER_PW;
+  delete process.env.VIEWER_AUTH_PASSWORD;
+  // 未設 VIEWER_PW：輸入嘅密碼直接當 viewer 帳戶嘅 Supabase 密碼
+  let directCalls = 0;
+  global.fetch = async (url, options) => {
+    directCalls++;
+    assert.equal(JSON.parse(options.body).email, "viewer@skwscout.org.hk");
+    assert.equal(JSON.parse(options.body).password, "member-password");
+    return { ok: false, json: async () => ({}) };
+  };
+  assert.equal((await req({ account: "viewer", password: "member-password" })).code, 401, "Supabase 拒絕就係 401");
+  assert.equal(directCalls, 1, "未設 VIEWER_PW 都要試用輸入密碼換 session");
+
+  process.env.VIEWER_PW = "viewer-pass";
+  process.env.VIEWER_AUTH_PASSWORD = "server-only-viewer";
+  let calls = 0;
+  global.fetch = async (url, options) => {
+    calls++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.email, "viewer@skwscout.org.hk");
+    assert.equal(body.password, "server-only-viewer");
+    assert.equal(options.headers.apikey, "test");
+    return { ok: true, json: async () => ({ access_token: "va", refresh_token: "vr", user: { password: "never" } }) };
+  };
+  assert.equal((await req({ account: "viewer", password: "wrong" })).code, 401);
+  assert.equal(calls, 0, "錯 PIN 唔應該打 Supabase");
+  const ok = await req({ account: "viewer", password: "viewer-pass" });
+  assert.equal(ok.code, 200);
+  assert.deepEqual(ok.body, { access_token: "va", refresh_token: "vr" });
+  assert.equal(calls, 1);
+
+  global.fetch = originalFetch;
+  for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+  Object.assign(process.env, saved);
+
+  console.log("✓ 成員 PIN：store_me() fallback、VIEWER_PW 驗證、唔會漏 Supabase 密碼");
+  console.log("\n✅ roles 測試全部通過");
+})().catch((e) => { console.error(e); process.exitCode = 1; });
