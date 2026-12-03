@@ -531,6 +531,9 @@ function getSiteVisitorId() {
 function trackSiteVisit() {
   const sb = getSB();
   if (!sb) return;
+  // 已登入嘅團隊成員（viewer／editor／analyst／admin）唔計入公開訪客數：
+  // 統計想反映街外訪客，唔好被自己人重複巡舖溝淡。
+  if (typeof isMember === "function" && isMember()) return;
   let visitorId;
   try {
     visitorId = getSiteVisitorId();
@@ -786,7 +789,83 @@ function buildSites(pagesData, catsData, appsData) {
   return { pages };
 }
 
+/* ════════════════════════════════════════════════════════════════
+   成員角色（viewer／editor／analyst／admin）
+   ────────────────────────────────────────────────────────────────
+   角色存喺 Supabase Auth 嘅 app_metadata.role（用戶自己改唔到）。
+   SQL 對應：migrations/20261203-store-roles.sql
+     admin    = 全部（統計、備份／還原／重設）
+     editor   = 改目錄＋審核投稿；冇統計
+     analyst  = 只睇統計；唔會讀到隱藏項目
+     viewer   = 睇晒目錄（含隱藏項目）；冇寫入、冇統計
+   ★ 前端只負責「唔顯示唔應該見嘅掣」；真正嘅鎖喺 RLS。
+     就算有人喺 console 改 localStorage／叫 ADMIN，資料庫都會拒絕寫入同統計。
+   ════════════════════════════════════════════════════════════════ */
+const STORE_ROLES = ["admin", "editor", "analyst", "viewer"];
+const STORE_ROLE_LABELS = { admin: "管理員", editor: "編輯", analyst: "統計", viewer: "成員" };
+let STORE_ROLE = "";
+let _roleLoaded = false;
+
+function roleFromSession(session) {
+  const user = session && session.user;
+  if (!user) return "";
+  const raw = String((user.app_metadata && user.app_metadata.role) || "").toLowerCase();
+  if (STORE_ROLES.includes(raw)) return raw;
+  // 舊 admin 帳戶：未設 role 都認得（同 SQL 嘅 email 白名單一致）
+  if (SUPABASE_CONFIG.adminEmail && user.email === SUPABASE_CONFIG.adminEmail) return "admin";
+  return "";
+}
+
+async function loadStoreRole(force) {
+  if (_roleLoaded && !force) return STORE_ROLE;
+  const sb = getSB();
+  if (!sb) { STORE_ROLE = ""; _roleLoaded = true; return STORE_ROLE; }
+  try {
+    const { data } = await sb.auth.getSession();
+    const session = data && data.session;
+    STORE_ROLE = roleFromSession(session);
+    // 成員 PIN 帳戶（viewer@…）冇 app_metadata.role：問資料庫拎有效角色。
+    // 唔信 localStorage／前端自稱 —— store_me() 係按 JWT 嘅 email／metadata 即場判斷。
+    if (session && !STORE_ROLE && typeof sb.rpc === "function") {
+      try {
+        const { data: me } = await sb.rpc("store_me");
+        const r = String(me || "").toLowerCase();
+        if (STORE_ROLES.includes(r)) STORE_ROLE = r;
+      } catch { /* 未跑 migration 就當冇角色，下面會提示 */ }
+    }
+  } catch { STORE_ROLE = ""; }
+  _roleLoaded = true;
+  return STORE_ROLE;
+}
+
+function resetStoreRole() { STORE_ROLE = ""; _roleLoaded = false; }
+
+const isMember = () => STORE_ROLE !== "";
+const canEditCatalogue = () => STORE_ROLE === "admin" || STORE_ROLE === "editor";
+const canViewStats = () => STORE_ROLE === "admin" || STORE_ROLE === "analyst";
+const canViewHidden = () => STORE_ROLE === "admin" || STORE_ROLE === "editor" || STORE_ROLE === "viewer";
+
+/* viewer 登入後要「睇晒」：
+   分頁開關當全部開放、隱藏項目當公開 —— RLS 已經放行，前端唔好再過濾走。
+   其他角色（admin／editor）保持公開版面原狀：佢哋喺後台「總覽」睇隱藏項目，
+   唔會因為登入咗就無端端喺公開版面見到未上架嘅嘢。 */
+function applyMemberCatalogueView(sites) {
+  if (!sites || STORE_ROLE !== "viewer") return sites;
+  for (const p of sites.pages || []) {
+    p.enabled = true;
+    for (const c of p.categories || [])
+      for (const a of c.apps || []) a.visible = true;
+  }
+  // 完全冇項目嘅分頁唔好留低（會出現空白 tab）
+  const withContent = (sites.pages || []).filter((p) =>
+    (p.categories || []).some((c) => (c.apps || []).length));
+  if (withContent.length) sites.pages = withContent;
+  return sites;
+}
+
 async function loadSites() {
+  // 加載角色先：viewer 嘅「睇晒」行為要同資料查詢一齊生效
+  await loadStoreRole();
   const sb = getSB();
   if (sb) {
     const pagesRes = await sb.from("pages").select("*").order("sort_order");
@@ -801,7 +880,7 @@ async function loadSites() {
       const sites = makeDefaultSite();
       const built = buildSites(pagesRes.data, cats, apps);
       sites.pages = built.pages;
-      return { source: "supabase", sites };
+      return { source: "supabase", sites: applyMemberCatalogueView(sites) };
     }
     // 舊 schema（未行 migration）→ legacy 單頁 fallback，唔會整冧個站
     const [catsRes, appsRes] = await Promise.all([
@@ -812,17 +891,17 @@ async function loadSites() {
     const apps = !appsRes.error ? appsRes.data || [] : [];
     const sites = makeDefaultSite();
     sites.pages = buildSites(null, cats, apps).pages;
-    return { source: "supabase", sites };
+    return { source: "supabase", sites: applyMemberCatalogueView(sites) };
   }
   try {
     const ls = JSON.parse(localStorage.getItem(LS_KEY));
     if (ls && (ls.pages || ls.categories)) {
-      return { source: "demo", sites: normalizeSites(ls) };
+      return { source: "demo", sites: applyMemberCatalogueView(normalizeSites(ls)) };
     }
   } catch {}
   const res = await fetch("apps.json", { cache: "no-cache" });
   const json = await res.json();
-  return { source: "json", sites: normalizeSites(json) };
+  return { source: "json", sites: applyMemberCatalogueView(normalizeSites(json)) };
 }
 
 // 將舊格式 { categories: [...] } 轉成新版 pages（demo/apps.json 兼容）

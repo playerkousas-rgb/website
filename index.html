@@ -2196,6 +2196,7 @@
     <span class="ig-sub">童軍工具·教學</span>
     <button class="retired-jump" id="retired-jump" type="button" hidden>已下架</button>
     <span class="credit-copy">© 2026 Scout System<span class="wide-only"> · App Store Edition</span></span>
+    <button class="foot-edit" id="foot-member" type="button" title="成員登入：登入後可以睇埋未公開項目" aria-label="成員登入"><span class="wide-only">成員登入</span><span class="narrow-only">成員</span></button>
     <button class="foot-edit" id="foot-edit" type="button" title="進入後台" aria-label="進入後台">edit</button>
   </div>
 </footer>
@@ -2363,7 +2364,7 @@ function setAnnounceCollapsed(on) {
 }
 function renderAnnouncement() {
   if (!announceEl) return;
-  if (!ANNOUNCEMENT.enabled || isAdminRoute()) { announceEl.hidden = true; return; }
+  if (!ANNOUNCEMENT.enabled || isAdminRoute() || isMemberRoute()) { announceEl.hidden = true; return; }
   const setText = (id, txt) => {
     const el = document.getElementById(id);
     if (el) el.textContent = txt == null ? "" : String(txt);
@@ -2456,7 +2457,7 @@ function revealSections() {
 
 function renderSpotlight() {
   if (!heroEl) return;
-  const f = (SPOTLIGHT.enabled && !isAdminRoute() &&
+  const f = (SPOTLIGHT.enabled && !isAdminRoute() && !isMemberRoute() &&
              typeof getFeaturedApp === "function" && typeof SITES !== "undefined" && SITES)
     ? getFeaturedApp(SITES) : null;
 
@@ -2593,6 +2594,14 @@ const igXBtn = document.getElementById("ig-x"); if (igXBtn) igXBtn.addEventListe
 const igCloseBtn = document.getElementById("ig-close"); if (igCloseBtn) igCloseBtn.addEventListener("click", () => { if (igModal) igModal.hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { igModal.hidden = true; closeSettingsModal(); closeShareModal(); } });
 
+// 成員入口：底欄「成員登入」→ #member（viewer 登入後睇埋隱藏項目，但改唔到嘢）
+const footMember = document.getElementById("foot-member");
+if (footMember) footMember.addEventListener("click", () => {
+  if (isMemberRoute()) return;
+  location.hash = "member";
+  window.scrollTo({ top: 0 });
+});
+
 // 後台入口：最底 © 旁邊嘅細小「edit」掣 → #admin（未登入會先彈密碼頁）
 const footEdit = document.getElementById("foot-edit");
 if (footEdit) footEdit.addEventListener("click", () => {
@@ -2654,9 +2663,15 @@ try {
   window.addEventListener("orientationchange", () => setTimeout(syncSafeInsets, 250));
 } catch { /* 量唔到就算：CSS 本身仲有 env() 同 10px 邊距兜底 */ }
 
-// 路由：管理面板 / 公開版面
+// 路由：管理面板 / 成員登入 / 公開版面
 function goRoute() {
-  if (isAdminRoute()) {
+  if (isMemberRoute()) {
+    document.getElementById("admin-panel").hidden = false;
+    renderAnnouncement();
+    renderSpotlight();
+    renderRetired();   // 成員頁都唔顯示公開版「已下架」專區
+    MEMBER.render();
+  } else if (isAdminRoute()) {
     document.getElementById("admin-panel").hidden = false;
     renderAnnouncement();
     renderSpotlight();

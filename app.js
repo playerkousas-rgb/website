@@ -145,7 +145,7 @@ function setRetiredExpanded(on) {
 function renderRetired(hitKey) {
   const sec = document.getElementById("retired-shelf");
   if (!sec) return;
-  if (isAdminRoute() || !RETIRED.length) {
+  if (isAdminRoute() || isMemberRoute() || !RETIRED.length) {
     sec.hidden = true;
     const jump = document.getElementById("retired-jump");
     if (jump) jump.hidden = true;
@@ -854,6 +854,9 @@ function watchSections() {
 
 async function main() {
   REG.length = 0;
+  // 先確認登入角色：viewer 要「睇晒」，統計亦要排除自己人
+  if (typeof loadStoreRole === "function") await loadStoreRole();
+  if (typeof syncMemberUI === "function") syncMemberUI();
   // 只喺公開版記錄入站；管理員頁唔會混入訪客數字。
   if (typeof trackSiteVisit === "function") trackSiteVisit();
   try {
@@ -904,6 +907,20 @@ searchClear.addEventListener("click", () => { searchEl.value = ""; searchEl.focu
 
 // 重新渲染（主題切換等）後由 index 調用
 function rerenderPublic() { if (SITES) render(); }
+
+/* 底欄「成員」掣：未登入顯示登入入口；登入後顯示角色（成員／編輯…），
+   撳一下去 #member 睇狀態／登出。真正權限仍然由 RLS 決定。 */
+function syncMemberUI() {
+  const btn = document.getElementById("foot-member");
+  if (!btn) return;
+  const role = (typeof STORE_ROLE === "string") ? STORE_ROLE : "";
+  const label = role ? ((typeof STORE_ROLE_LABELS === "object" && STORE_ROLE_LABELS[role]) || "成員") : "";
+  btn.title = role ? "已登入（" + role + "）· 撳一下睇狀態／登出" : "成員登入：登入後可以睇埋未公開項目";
+  btn.setAttribute("aria-label", btn.title);
+  btn.innerHTML = label
+    ? `<span class="wide-only">${esc(label)}</span><span class="narrow-only">${esc(label)}</span>`
+    : '<span class="wide-only">成員登入</span><span class="narrow-only">成員</span>';
+}
 
 // ── 分享 Modal 與 設置 Modal ──────────────────────────────────
 let _currentShareApp = null;
