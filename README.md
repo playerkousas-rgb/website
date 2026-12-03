@@ -486,6 +486,10 @@ const SUPABASE_CONFIG = {
 | `viewer` | ✅ | ✅ | ❌ | ❌ | ❌ |
 | 匿名訪客 | ✅（只已上架） | ❌ | ❌ | ❌ | ❌ |
 
+> ⚠️ 三樣嘢分工：**SQL**（角色＋隱藏項目嘅讀取權）、**Supabase viewer 帳戶**（真正出 session）、
+> **`VIEWER_PW`**（可選嘅 PIN 閘）。淨係設 `VIEWER_PW` 係唔會 work 嘅；
+> SQL 同帳戶兩樣都一定要有，`VIEWER_PW` 反而可以唔設。
+
 `viewer` 就係「**睇晒但唔可以管理、唔可以睇統計**」：登入後公開版面會顯示
 全部分頁（包括後台未開放嘅）同所有 `visible = false` 嘅項目；
 但 RLS 唔會放行任何寫入，`get_site_analytics()` 亦會直接 `raise '未獲授權'`。
