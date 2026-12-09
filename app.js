@@ -55,7 +55,7 @@ function openApp(app) {
 }
 
 /* ════════════════════════════════════════════════════════════════
-   深層連結（?app=<slug>）—— 分享／QR／複製／卡片 href 一律指返 APP STORE
+   自家項目深層連結（?app=<slug>）—— 第三方網站連結另用原網址
    原因：子站將來開「準入白名單」（只認指定入口）。若分享出去嘅係子站
    直連，收 link 嘅人（WhatsApp／舊 QR／書籤）就會撞白名單卡。
    所以 APP STORE 係唯一派發點：派出去嘅永遠係「APP 詳情」，
@@ -75,10 +75,26 @@ function appSlug(app) {
   return String(app.slug || app._id || "").trim();
 }
 
-// 所有分享出口（面板／複製／QR／五個平台／Web Share／卡片 href）都用呢一個
+// 自家項目嘅商店深層連結；分享出口按類型用 appShareLink
 function appDeepLink(app) {
   const key = appSlug(app);
   return key ? `${STORE_ORIGIN}/?${DEEPLINK_PARAM}=${encodeURIComponent(key)}` : `${STORE_ORIGIN}/`;
+}
+
+// 「有用連結」同網站分享係第三方網站，唔應套用自家 App 深層連結。
+// 投稿分頁未開放時，網站分享可能暫存喺 apps；保留投稿前綴辨認。
+function isExternalLink(app) {
+  return !!app && (app.page === "links" || /^\[網站分享｜/.test(app.description || ""));
+}
+function externalLinkUrl(app) {
+  const raw = String((app && app.url) || "").trim();
+  try {
+    const url = new URL(raw);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? raw : "";
+  } catch { return ""; }
+}
+function appShareLink(app) {
+  return isExternalLink(app) ? externalLinkUrl(app) : appDeepLink(app);
 }
 
 // 網址欄同步：開詳情 → ?app=<slug>；閂詳情 → 還原。
@@ -313,7 +329,9 @@ function openAppSheetByApp(app) {
   const openBtn = document.getElementById("sheet-open");
   if (openBtn) openBtn.onclick = () => {
     if (typeof trackClick === "function") trackClick(app._id);
-    window.location.href = app.url;
+    const target = isExternalLink(app) ? externalLinkUrl(app) : app.url;
+    if (target) window.location.href = target;
+    else if (typeof showToast === "function") showToast("連結網址無效");
   };
   const favBtn = document.getElementById("sheet-fav");
   if (favBtn) {
@@ -385,8 +403,8 @@ function cardHTML(idx, delay) {
   // 冇描述就唔好留個空 span（會偷偷撐高卡，每張卡高矮唔一）
   const descHTML = desc ? `<span class="card-desc">${esc(desc)}</span>` : "";
   return `
-  <a class="card" href="${esc(appDeepLink(app))}" data-idx="${idx}" data-id="${esc(app._id || "")}"
-     style="animation-delay:${d}ms" aria-label="${esc(app.name)}：開啟詳情">
+  <a class="card" href="${esc(appShareLink(app) || "#")}" data-idx="${idx}" data-id="${esc(app._id || "")}"
+     style="animation-delay:${d}ms" aria-label="${esc(app.name)}：${isExternalLink(app) ? "開啟網站" : "開啟詳情"}">
     <span class="card-icon">${appIconHTML(app, "card")}</span>
     <span class="card-copy">
       <span class="tile-name">${esc(app.name)}</span>
@@ -445,7 +463,7 @@ function chartHTML(apps) {
       : value >= CHART_SCORE_MIN
         ? `<div class="chart-score"><b>${value.toLocaleString()}</b><small>${m.unit}</small></div>`
         : '';
-    return `<a class="chart-item tile" href="${esc(appDeepLink(a))}" data-idx="${idx}" data-id="${esc(a._id)}"><span class="chart-rank">${i+1}</span>${iconHTML(a)}<div class="chart-copy"><h3>${esc(a.name)}</h3><p>${esc(a.description || '')}</p></div>${scoreHTML}<span class="chart-open">詳情</span></a>`;
+    return `<a class="chart-item tile" href="${esc(appShareLink(a) || "#")}" data-idx="${idx}" data-id="${esc(a._id)}"><span class="chart-rank">${i+1}</span>${iconHTML(a)}<div class="chart-copy"><h3>${esc(a.name)}</h3><p>${esc(a.description || '')}</p></div>${scoreHTML}<span class="chart-open">${isExternalLink(a) ? "開啟" : "詳情"}</span></a>`;
   }).join('')}</div></section>`;
 }
 // 適用支部篩選：可以**同時揀幾個**（OR —— 揀「小＋幼」= 兩個支部嘅嘢都俾我睇）
@@ -893,13 +911,17 @@ sectionsEl.addEventListener("click", (e) => {
   if (gh) return; // GH 已經自帶 window.open
   const hit = e.target.closest(".card, .tile");
   if (!hit) return;
-  // 中鍵／⌘／Ctrl／Shift = 用戶想「喺新分頁開」：唔好 preventDefault，
-  // 交返瀏覽器跟 href（href 已經係 APP STORE 深層連結，唔會跳出 APP STORE）。
+  // 中鍵／⌘／Ctrl／Shift 跟 href：外部連結直達原網站，自家項目開商店詳情。
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   const idx = Number(hit.dataset.idx);
   if (!REG[idx]) return;
-  // 卡片同排行榜（.chart-item.tile）一律開詳情；子站只會經 sheet「開啟」入
+  // 第三方網站直接開原網址；自家項目保留詳情及原有入口。
+  if (isExternalLink(REG[idx])) {
+    if (externalLinkUrl(REG[idx])) openApp(REG[idx]);
+    else if (typeof showToast === "function") showToast("連結網址無效");
+    return;
+  }
   openAppSheet(idx);
 });
 searchEl.addEventListener("input", () => { activeChip = "all"; render(); });
@@ -947,11 +969,11 @@ function openShareModal(id) {
   const descEl = document.getElementById("share-modal-desc");
   if (descEl) descEl.textContent = app.description || "SCOUT APP STORE 實用工具";
   const urlEl = document.getElementById("share-modal-url");
-  if (urlEl) urlEl.value = appDeepLink(app);
+  if (urlEl) urlEl.value = appShareLink(app);
   
   const qrImg = document.getElementById("share-modal-qr");
   if (qrImg) {
-    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(appDeepLink(app))}`;
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(appShareLink(app))}`;
   }
   modal.hidden = false;
 }
@@ -963,16 +985,16 @@ function closeShareModal() {
 
 function copyShareUrl() {
   if (!_currentShareApp) return;
-  navigator.clipboard.writeText(appDeepLink(_currentShareApp)).then(() => {
+  navigator.clipboard.writeText(appShareLink(_currentShareApp)).then(() => {
     if (typeof showToast === "function") showToast("連結已複製");
   }).catch(() => {
-    if (typeof showToast === "function") showToast(appDeepLink(_currentShareApp));
+    if (typeof showToast === "function") showToast(appShareLink(_currentShareApp));
   });
 }
 
 function shareTo(platform) {
   if (!_currentShareApp) return;
-  const url = encodeURIComponent(appDeepLink(_currentShareApp));
+  const url = encodeURIComponent(appShareLink(_currentShareApp));
   const text = encodeURIComponent((_currentShareApp.name || "") + " — " + (_currentShareApp.description || ""));
   
   if (platform === "whatsapp") {

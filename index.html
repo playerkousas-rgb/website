@@ -2559,9 +2559,9 @@ function showToast(msg) {
   }, 1800);
 }
 async function shareApp(app) {
-  // 分享出去嘅永遠係 APP STORE 深層連結（/?app=<slug>），唔係子站網址 ——
-  // 子站將來開準入白名單，直接派子站直連會令收 link 嘅人撞卡。
-  const url = (typeof appDeepLink === "function") ? appDeepLink(app) : app.url;
+  // 第三方網站分享原址；自家項目仍使用商店深層連結。
+  const url = (typeof appShareLink === "function") ? appShareLink(app) : app.url;
+  if (!url) { showToast("連結網址無效"); return; }
   const data = { title: app.name, text: (app.name || "") + " — " + (app.description || ""), url };
   if (navigator.share) {
     try { await navigator.share(data); return; } catch (e) { if (e && e.name === "AbortError") return; }
