@@ -26,6 +26,7 @@ function toggleFavorite(id) {
     }
   }
   if (typeof trackStar === "function") trackStar(id, had ? -1 : 1);
+  syncRetiredActions();
 }
 
 // ── 讚好（❤️ 「最受歡迎」排行用；唔係收藏清單，撳過會記住）───
@@ -46,6 +47,7 @@ function toggleHeart(id) {
     }
   }
   if (typeof trackHeart === "function") trackHeart(id, had ? -1 : 1);
+  syncRetiredActions();
 }
 function openApp(app) {
   if (typeof trackClick === "function") trackClick(app._id);
@@ -177,13 +179,7 @@ function renderRetired(hitKey) {
   if (count) count.textContent = `共 ${RETIRED.length} 個`;
   const items = document.getElementById("retired-items");
   if (items) {
-    items.innerHTML = RETIRED.map((r) => `
-      <li class="retired-item${hitKey && r.deepKey === hitKey ? " hit" : ""}" data-key="${esc(r.deepKey)}">
-        <span class="retired-item-ico" aria-hidden="true" data-icon="folder"></span>
-        <span class="retired-item-name">${esc(r.name)}</span>
-        <span class="retired-item-badge">${esc(retiredCopy("badge", "已下架"))}</span>
-        ${r.date ? `<span class="retired-item-date">${esc(r.date)}</span>` : ""}
-      </li>`).join("");
+    items.innerHTML = RETIRED.map((r) => retiredItemHTML(r, hitKey)).join("");
     if (typeof hydrateIcons === "function") hydrateIcons(items);
   }
   const jump = document.getElementById("retired-jump");
@@ -192,6 +188,95 @@ function renderRetired(hitKey) {
     jump.textContent = `${retiredCopy("title", "已下架")} · ${RETIRED.length}`;
   }
 }
+// 同讚好一樣以瀏覽器記住選擇；每次下架紀錄有獨立 id，重新上架後重置。
+const RETIRED_REQUEST_KEY = "showcase-retired-requests";
+const retiredRequestBusy = new Set();
+function getRetiredRequests() {
+  try {
+    const value = JSON.parse(localStorage.getItem(RETIRED_REQUEST_KEY));
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+function hasRetiredRequest(r) { return !!r.id && getRetiredRequests().includes(r.id); }
+async function toggleRetiredRequest(r) {
+  if (!r.id || r.requestCount === null || retiredRequestBusy.has(r.id)) return;
+  const selected = hasRetiredRequest(r);
+  let votes = getRetiredRequests();
+  try { localStorage.setItem(RETIRED_REQUEST_KEY, JSON.stringify(votes)); }
+  catch { if (typeof showToast === "function") showToast("無法儲存投票狀態，請檢查瀏覽器設定"); return; }
+  retiredRequestBusy.add(r.id);
+  syncRetiredActions();
+  try {
+    const count = await updateRetiredRequest(r, selected ? -1 : 1);
+    // 同時操作其他項目時重新讀取，避免覆蓋其他投票。
+    votes = getRetiredRequests().filter((id) => id !== r.id);
+    if (!selected) votes.push(r.id);
+    localStorage.setItem(RETIRED_REQUEST_KEY, JSON.stringify(votes));
+    r.requestCount = count;
+  } catch {
+    if (typeof showToast === "function") showToast("未能記錄要求，請檢查網絡或稍後再試");
+  } finally {
+    retiredRequestBusy.delete(r.id);
+    syncRetiredActions();
+  }
+}
+// 只用公開名單上嘅 appId；唔讀取已隱藏項目或原網址。
+function retiredItemHTML(r, hitKey) {
+  const fav = r.appId && isFavorite(r.appId);
+  const heart = r.appId && isHearted(r.appId);
+  const requested = hasRetiredRequest(r);
+  const requestReady = !!r.id && r.requestCount !== null;
+  return `<li class="retired-item${hitKey && r.deepKey === hitKey ? " hit" : ""}" data-key="${esc(r.deepKey)}">
+    <span class="retired-item-ico" aria-hidden="true">${svgIcon("folder")}</span>
+    <span class="retired-item-name">${esc(r.name)}</span>
+    <span class="retired-item-badge">${esc(retiredCopy("badge", "已下架"))}</span>
+    ${r.date ? `<span class="retired-item-date">${esc(r.date)}</span>` : ""}
+    <div class="retired-actions">
+      ${r.appId ? `<button type="button" class="retired-action${fav ? " on" : ""}" data-retired-action="favorite" data-key="${esc(r.deepKey)}" aria-pressed="${!!fav}" aria-label="收藏 ${esc(r.name)}">${svgIcon("star", fav ? "is-fill" : "")} 收藏</button>
+      <button type="button" class="retired-action${heart ? " on" : ""}" data-retired-action="heart" data-key="${esc(r.deepKey)}" aria-pressed="${!!heart}" aria-label="讚好 ${esc(r.name)}">${svgIcon("heart", heart ? "is-fill" : "")} 讚好</button>` : ""}
+      <button type="button" class="retired-action${requested ? " on" : ""}" data-retired-action="request" data-key="${esc(r.deepKey)}" aria-label="要求重新上架 ${esc(r.name)}" aria-pressed="${requested}" ${!requestReady || retiredRequestBusy.has(r.id) ? "disabled" : ""}>${svgIcon("upload")} 要求重新上架${requestReady ? ` · ${r.requestCount}` : " · 未啟用"}</button>
+    </div>
+  </li>`;
+}
+function syncRetiredActions() {
+  for (const container of [document.getElementById("retired-items"), document.getElementById("sections")]) {
+    if (!container) continue;
+    container.querySelectorAll("[data-retired-action]").forEach((btn) => {
+      const r = findRetiredByKey(btn.dataset.key);
+      if (!r) return;
+      if (btn.dataset.retiredAction === "request") {
+        const on = hasRetiredRequest(r);
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-pressed", String(on));
+        btn.disabled = !r.id || r.requestCount === null || retiredRequestBusy.has(r.id);
+        btn.innerHTML = svgIcon("upload") + " 要求重新上架" + (r.requestCount === null ? " · 未啟用" : " · " + r.requestCount);
+        return;
+      }
+      if (!r.appId) return;
+      const fav = btn.dataset.retiredAction === "favorite";
+      const on = fav ? isFavorite(r.appId) : isHearted(r.appId);
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", String(on));
+      btn.innerHTML = svgIcon(fav ? "star" : "heart", on ? "is-fill" : "") + (fav ? " 收藏" : " 讚好");
+    });
+  }
+}
+function handleRetiredAction(event) {
+  const btn = event.target.closest("[data-retired-action]");
+  if (!btn || !["favorite", "heart", "request"].includes(btn.dataset.retiredAction)) return false;
+  event.preventDefault();
+  const r = findRetiredByKey(btn.dataset.key);
+  if (!r) return true;
+  if (btn.dataset.retiredAction === "favorite" && r.appId) {
+    toggleFavorite(r.appId);
+    if (activeChip === "fav") render();
+  }
+  else if (btn.dataset.retiredAction === "heart" && r.appId) toggleHeart(r.appId);
+  else if (btn.dataset.retiredAction === "request") toggleRetiredRequest(r);
+  return true;
+}
+const retiredItemsEl = document.getElementById("retired-items");
+if (retiredItemsEl) retiredItemsEl.addEventListener("click", handleRetiredAction);
 // 俾底欄「已下架」捷徑同舊深層連結用：展開、捲過去、順便解除 hero 朦朧
 function openRetiredShelf(hitKey) {
   const sec = document.getElementById("retired-shelf");
@@ -794,6 +879,11 @@ function render() {
     REG.length = 0;
     html = chartHTML(chartApps);
   }
+  // 已下架收藏仍可喺「我的收藏」搵到，但只顯示公開資料，永遠冇開啟連結。
+  if (activeChip === "fav" && !tagFilter.length) {
+    const retiredFavs = RETIRED.filter((r) => r.appId && favIds.has(r.appId) && (!q || r.name.toLowerCase().includes(q)));
+    if (retiredFavs.length) html += `<section class="shelf-sec"><div class="sec-head"><h2>${svgIcon("folder")} 已下架的收藏</h2></div><ul class="retired-items">${retiredFavs.map((r) => retiredItemHTML(r)).join("")}</ul></section>`;
+  }
   sectionsEl.innerHTML = html;
   const emptyAct = document.getElementById("empty-action");
   if (emptyAct) { emptyAct.hidden = true; emptyAct.innerHTML = ""; }
@@ -889,6 +979,7 @@ async function main() {
     // 已下架名單（管理員喺後台 SET）；未跑 migration／讀失敗 → 空陣列，唔影響書架。
     RETIRED = (typeof loadRetired === "function") ? await loadRetired().catch(() => []) : [];
     renderRetired();
+    if (activeChip === "fav") render(); // 名單係首次 render 之後先載入
     try {
       setRetiredExpanded(localStorage.getItem(RETIRED_EXPAND_KEY) === "1");
     } catch { setRetiredExpanded(false); }
@@ -907,6 +998,7 @@ async function main() {
 // 公開版面 click 委派：撳卡 → 開詳情 sheet（唔再一下就跳走，App Store 式）
 // 舊 tile（.tile）仍然支援：排行榜以外嘅舊 markup／後台預覽會用到。
 sectionsEl.addEventListener("click", (e) => {
+  if (handleRetiredAction(e)) return;
   const gh = e.target.closest(".gh-badge");
   if (gh) return; // GH 已經自帶 window.open
   const hit = e.target.closest(".card, .tile");

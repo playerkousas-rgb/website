@@ -98,9 +98,9 @@ function fakeEl(id) {
       add(c) { set.add(c); }, remove(c) { set.delete(c); }, contains(c) { return set.has(c); }
     },
     querySelector() { return fakeEl("q"); }, querySelectorAll() { return []; },
-    addEventListener() {}, removeEventListener() {}, setAttribute() {}, getAttribute() { return null; },
+    listeners: {}, attributes: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, removeEventListener() {}, setAttribute(k, v) { this.attributes[k] = v; }, getAttribute(k) { return this.attributes[k] || null; },
     removeAttribute() {}, appendChild() {}, remove() {}, focus() {}, blur() {}, scrollIntoView() {},
-    closest() { return null; }, contains() { return false; }, showModal() {}, close() {}, reset() {},
+    closest() { return null; }, contains() { return false; }, showModal() { this.open = true; }, close() { this.open = false; }, reset() {},
     get elements() { return {}; }, getContext() { return { drawImage() {} }; },
     toDataURL() { return "data:image/png;base64,x"; }
   };
@@ -128,7 +128,7 @@ function freshDB() {
     // 管理員喺後台 SET 過嘅「已下架」（曾經上架、之後落架）
     retired_apps: [
       { id: "r1", app_id: "old-1", deep_key: "old-tool", name: "舊點名冊",
-        listed_at: "2026-09-03T00:00:00Z", retired_at: "2026-11-19T00:00:00Z" }
+        listed_at: "2026-09-03T00:00:00Z", retired_at: "2026-11-19T00:00:00Z", request_count: 2 }
     ]
   };
 }
@@ -137,7 +137,7 @@ function makeTable(DB, name) {
   const rows = () => (DB[name] = DB[name] || []);
   const q = {
     _f: [], _op: null, _payload: null,
-    select() { return q; }, order() { return q; }, limit() { return q; },
+    select(cols) { q._cols = cols; return q; }, order() { return q; }, limit() { return q; },
     eq(c, v) { q._f.push([c, v]); return q; },
     in(c, v) { q._f.push([c, v]); return q; },
     gte() { return q; },
@@ -147,6 +147,7 @@ function makeTable(DB, name) {
     insert(row) { q._op = "insert"; q._payload = row; return q; },
     update(patch) { q._op = "update"; q._payload = patch; return q; },
     then(res, rej) {
+      if (name === "retired_apps" && DB._oldSchema && (q._cols || "").includes("request_count")) return Promise.resolve({ data: null, error: { message: "column retired_apps.request_count does not exist" } }).then(res, rej);
       const match = (r) => q._f.every(([c, v]) => Array.isArray(v) ? v.includes(r[c]) : r[c] === v);
       if (q._op === "delete") {
         DB[name] = rows().filter((r) => !match(r));
@@ -171,7 +172,7 @@ function makeTable(DB, name) {
 function boot(search, opts = {}) {
   const DB = opts.DB || freshDB();
   const els = {};
-  const mem = new Map();
+  const mem = opts.mem || new Map();
   const replaced = [];
   const document = {
     documentElement: { dataset: { theme: "dark" }, style: { setProperty() {} } },
@@ -212,7 +213,16 @@ function boot(search, opts = {}) {
       createClient: () => ({
         from: (name) => makeTable(DB, name),
         auth: { getSession: async () => ({ data: { session: null } }), updateUser: async () => ({ error: null }) },
-        rpc: async () => ({ data: null, error: null })
+        rpc: async (name, args) => {
+          if (opts.rpc) return opts.rpc(name, args, DB);
+          if (name === "vote_retired_request") {
+            const row = DB.retired_apps.find((r) => r.id === args.p_retired_id);
+            if (!row || ![1, -1].includes(args.p_delta)) return { data: null, error: { message: "invalid vote" } };
+            row.request_count = Math.max(0, row.request_count + args.p_delta);
+            return { data: row.request_count, error: null };
+          }
+          return { data: null, error: null };
+        }
       })
     },
     matchMedia: () => ({ matches: false, addEventListener() {} })
@@ -239,6 +249,100 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     "toast 要講明已下架、唔係故障");
   assert.ok(old.replaced.some((u) => u === "/"), "舊連結要靜靜清走 ?app=");
   assert.ok(old.els["retired-note"].textContent.includes("唔係故障"), "專區內文要講明唔係故障");
+
+  // 已下架只顯示公開資料，讚好及收藏沿用原 app ID，唔會提供開啟網址。
+  const itemHTML = old.els["retired-items"].innerHTML;
+  assert.match(itemHTML, /data-retired-action="favorite"/);
+  assert.match(itemHTML, /data-retired-action="heart"/);
+  assert.match(itemHTML, /data-retired-action="request"/);
+  assert.doesNotMatch(itemHTML, /href=|https:\/\//);
+  const calls = [];
+  old.ctx.trackStar = (id, delta) => calls.push(["star", id, delta]);
+  old.ctx.trackHeart = (id, delta) => calls.push(["heart", id, delta]);
+  function click(action, key = "old-tool") {
+    const button = { dataset: { retiredAction: action, key } };
+    let prevented = false;
+    old.els["retired-items"].listeners.click({ target: { closest: () => button }, preventDefault() { prevented = true; } });
+    assert.ok(prevented);
+  }
+  click("favorite");
+  click("heart");
+  assert.equal(old.ctx.isFavorite("old-1"), true);
+  assert.equal(old.ctx.isHearted("old-1"), true);
+  const saved = new Map([
+    ["showcase-favorites", old.ctx.localStorage.getItem("showcase-favorites")],
+    ["showcase-hearts", old.ctx.localStorage.getItem("showcase-hearts")]
+  ]);
+  const reopened = boot("", { mem: saved });
+  await wait(80);
+  assert.match(reopened.els["retired-items"].innerHTML, /data-retired-action="favorite"[^>]*aria-pressed="true"/);
+  assert.match(reopened.els["retired-items"].innerHTML, /data-retired-action="heart"[^>]*aria-pressed="true"/);
+  assert.deepEqual(calls, [["star", "old-1", 1], ["heart", "old-1", 1]]);
+  old.ctx.renderRetired("old-tool");
+  assert.match(old.els["retired-items"].innerHTML, /data-retired-action="favorite"[^>]*aria-pressed="true"/);
+  assert.match(old.els["retired-items"].innerHTML, /data-retired-action="heart"[^>]*aria-pressed="true"/);
+  old.ctx.publicJumpTo("fav");
+  assert.ok(old.els.sections.innerHTML.includes("已下架的收藏"));
+  assert.ok(old.els.sections.innerHTML.includes("舊點名冊"));
+  assert.doesNotMatch(old.els.sections.innerHTML, /href=.*old-tool/);
+  click("favorite");
+  click("heart");
+  assert.equal(old.ctx.isFavorite("old-1"), false);
+  assert.equal(old.ctx.isHearted("old-1"), false);
+  assert.deepEqual(calls.slice(2), [["star", "old-1", -1], ["heart", "old-1", -1]]);
+  assert.ok(!old.els.sections.innerHTML.includes("已下架的收藏"));
+
+  // 每個已下架項目嘅要求數字獨立儲存；一按 +1，再按取消 -1。
+  const originalUrl = old.location.href;
+  assert.match(old.els["retired-items"].innerHTML, /要求重新上架 · 2/);
+  click("request");
+  await wait(0);
+  assert.equal(old.location.href, originalUrl);
+  assert.equal(old.DB.retired_apps[0].request_count, 3);
+  assert.equal(old.ctx.hasRetiredRequest(old.ctx.findRetiredByKey("old-tool")), true);
+  old.ctx.renderRetired("old-tool");
+  assert.match(old.els["retired-items"].innerHTML, /data-retired-action="request"[^>]*aria-pressed="true"/);
+  assert.match(old.els["retired-items"].innerHTML, /要求重新上架 · 3/);
+  assert.ok(!old.els["report-dialog"].open, "投票不開意見表格");
+  const savedVote = new Map([["showcase-retired-requests", old.ctx.localStorage.getItem("showcase-retired-requests")]]);
+  const voteReload = boot("", { DB: old.DB, mem: savedVote });
+  await wait(80);
+  assert.match(voteReload.els["retired-items"].innerHTML, /data-retired-action="request"[^>]*aria-pressed="true"/);
+  click("request");
+  await wait(0);
+  assert.equal(old.DB.retired_apps[0].request_count, 2);
+  assert.equal(old.ctx.hasRetiredRequest(old.ctx.findRetiredByKey("old-tool")), false);
+
+  const failed = boot("", { rpc: async () => ({ data: null, error: { message: "offline" } }) });
+  await wait(80);
+  const row = failed.ctx.findRetiredByKey("old-tool");
+  await failed.ctx.toggleRetiredRequest(row);
+  assert.equal(row.requestCount, 2);
+  assert.equal(failed.ctx.hasRetiredRequest(row), false);
+  assert.match(failed.els.toast.textContent, /未能記錄/);
+  // 未升級時不會偽裝成已經成功計票。
+  const notUpgraded = boot("", { DB: (() => { const d = freshDB(); delete d.retired_apps[0].request_count; d._oldSchema = true; return d; })() });
+  await wait(80);
+  assert.match(notUpgraded.els["retired-items"].innerHTML, /data-retired-action="request"[^>]*disabled/);
+  assert.match(notUpgraded.els["retired-items"].innerHTML, /未啟用/);
+  let voteCalls = 0;
+  let finishVote;
+  const busy = boot("", { rpc: async () => { voteCalls++; return await new Promise((resolve) => { finishVote = resolve; }); } });
+  await wait(80);
+  const busyRow = busy.ctx.findRetiredByKey("old-tool");
+  const firstVote = busy.ctx.toggleRetiredRequest(busyRow);
+  await busy.ctx.toggleRetiredRequest(busyRow);
+  assert.equal(voteCalls, 1, "重複撳掣唔會同時送出兩次");
+  finishVote({ data: 3, error: null });
+  await firstVote;
+  assert.equal(busyRow.requestCount, 3);
+  assert.equal(busy.ctx.hasRetiredRequest(busyRow), true);
+  const requestSQL = read("migrations/20261209-retired-requests.sql");
+  assert.match(requestSQL, /security definer/);
+  assert.match(requestSQL, /p_delta not in \(-1, 1\)/);
+  assert.match(requestSQL, /where id = p_retired_id/);
+  assert.match(requestSQL, /grant execute on function public\.vote_retired_request/);
+  assert.doesNotMatch(requestSQL, /grant\s+update\s+on/);
 
   /* 3b) 隱藏中（從未上架）唔會自動變成已下架 */
   const hidden = boot("?app=hidden-one");
@@ -299,7 +403,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     "管理員否認「曾經上架」就唔准標記（confirm=false）");
 
   /* 3h) 後台項目列：已下架有專屬標籤同「重新上架」掣 */
-  ADMIN.retired = [{ appId: "a1", deepKey: "hm20c", name: "行軍地圖計算" }];
+  ADMIN.retired = [{ appId: "a1", deepKey: "hm20c", name: "行軍地圖計算", requestCount: 5 }];
   const rowHTML = adm.ctx.itemRowHTML({ _id: "a1", slug: "hm20c", name: "行軍地圖計算", visible: false, tags: [] });
   assert.ok(rowHTML.includes("已下架") && rowHTML.includes("重新上架"),
     "已下架項目要顯示標籤同「重新上架」掣");
@@ -308,6 +412,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     { name: "小工具", apps: [{ _id: "a1", slug: "hm20c", name: "行軍地圖計算", visible: false }] }
   ] }] };
   const panelHTML = adm.ctx.retiredPanelHTML();
+  assert.ok(panelHTML.includes("要求重新上架：5 人次"), "後台顯示重新上架要求統計");
   assert.ok(panelHTML.includes("已下架") && panelHTML.includes('data-act="item-retire"'),
     "已下架一覽要列出名單同一撳還原");
   assert.ok(!panelHTML.includes("已收起但未上架"), "一覽唔可以撈入隱藏中嘅項目");

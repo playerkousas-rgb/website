@@ -55,7 +55,7 @@
 //      v50 = 修 iPhone 上 ✕ 縮入狀態欄（WiFi／電量）撳唔到：彈窗、詳情 sheet、
 //            設定／分享 modal 全部扣住 safe-area（dvh + margin），
 //            ＋ syncSafeInsets() 實測 env()，量到 0 就補保守值
-const CACHE = 'scout-tools-v53';
+const CACHE = 'scout-tools-v54';
 const ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/store.js', '/admin.js', '/app.js', '/market.js', '/market.css', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -46,7 +46,7 @@ const DEV_ONLY = [
   "migrations/20260924-market.sql", "migrations/20260924-hearts.sql", "migrations/20260925-submission-contact.sql", "migrations/20261004-analytics.sql", "migrations/20261022-share-modes.sql",
   "migrations/20261116-app-slug.sql", "migrations/20261116-app-slug-seed.sql",
   "migrations/20261118-app-slug-a-group-missing.sql", "migrations/20261118-app-slug-auto.sql",
-  "migrations/20261119-retired-apps.sql", "migrations/20261203-store-roles.sql",
+  "migrations/20261119-retired-apps.sql", "migrations/20261203-store-roles.sql", "migrations/20261209-retired-requests.sql",
   "test/market.test.js", "test/notify-admin.test.js", "test/report.test.js",
   "test/favicon.test.js", "test/icon-fallback.test.js", "test/labels.test.js", "test/boot-order.test.js",
   "test/analytics.test.js", "test/deeplink.test.js", "test/announcement.test.js",
