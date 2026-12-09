@@ -1128,6 +1128,7 @@ function retiredPanelHTML() {
         <span style="font-size:18px;line-height:1">${svgIcon("folder")}</span>
         <b>${esc(r.name)}</b>
         <span class="retired-tag">已下架</span>
+        <span class="retired-tag">要求重新上架：${r.requestCount == null ? "未啟用" : Number(r.requestCount).toLocaleString()} 人次</span>
         ${r.date ? `<span style="font-size:11px;color:var(--muted)">${esc(r.date)}</span>` : ""}
         <div class="admin-app-actions">
           ${a ? `<button class="mini-btn primary" data-act="item-retire" data-id="${esc(a._id)}" title="清走已下架紀錄並重新公開顯示">${svgIcon("upload")} 重新上架</button>` : ""}

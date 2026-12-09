@@ -1097,27 +1097,60 @@ function normalizeRetired(r) {
     deepKey,
     name: String((r && r.name) || "未命名項目").trim(),
     date: String((r && (r.retired_at || r.date)) || "").slice(0, 10),
-    listedAt: (r && (r.listed_at || r.listedAt)) || null
+    listedAt: (r && (r.listed_at || r.listedAt)) || null,
+    requestCount: Number.isSafeInteger(r && r.request_count) && r.request_count >= 0 ? r.request_count : null
   };
 }
 function retiredDemoRows() {
   try {
     const a = JSON.parse(localStorage.getItem(RETIRED_LS_KEY));
-    return Array.isArray(a) ? a : [];
+    if (!Array.isArray(a)) return [];
+    // 舊 demo 名單冇 id／計數，補上並保存，唔影響遠端資料庫。
+    let changed = false;
+    for (const row of a) {
+      if (!row.id) { row.id = "demo-legacy-" + (row.appId || row.deepKey); changed = true; }
+      if (!Number.isSafeInteger(row.request_count) || row.request_count < 0) { row.request_count = 0; changed = true; }
+    }
+    if (changed) localStorage.setItem(RETIRED_LS_KEY, JSON.stringify(a));
+    return a;
   } catch { return []; }
 }
 async function loadRetired() {
   const sb = getSB();
   if (sb) {
     try {
-      const { data, error } = await sb.from("retired_apps")
-        .select("id,app_id,deep_key,name,listed_at,retired_at")
+      let { data, error } = await sb.from("retired_apps")
+        .select("id,app_id,deep_key,name,listed_at,retired_at,request_count")
         .order("retired_at", { ascending: false });
-      if (error) return [];  // 未跑 migration／RLS 未放行 → 唔好當成有資料
+      // 未升級計數欄位時，仍顯示舊名單，但唔假裝有可用計數。
+      if (error && /request_count/i.test(error.message || "")) {
+        ({ data, error } = await sb.from("retired_apps")
+          .select("id,app_id,deep_key,name,listed_at,retired_at")
+          .order("retired_at", { ascending: false }));
+      }
+      if (error) return [];
       return (data || []).map(normalizeRetired).filter((r) => r.deepKey);
     } catch { return []; }
   }
   return retiredDemoRows().map(normalizeRetired).filter((r) => r.deepKey);
+}
+
+// 原子加減；只有伺服器確認成功才更新按鈕狀態。舊資料庫未升級會報錯。
+async function updateRetiredRequest(r, delta) {
+  if (!r || !r.id || ![-1, 1].includes(delta)) throw new Error("無效的重新上架要求");
+  const sb = getSB();
+  if (sb) {
+    const { data, error } = await sb.rpc("vote_retired_request", { p_retired_id: r.id, p_delta: delta });
+    if (error) throw error;
+    if (!Number.isSafeInteger(data) || data < 0) throw new Error("未能確認統計結果");
+    return data;
+  }
+  const rows = retiredDemoRows();
+  const row = rows.find((item) => item.id === r.id);
+  if (!row) throw new Error("此工具已不在下架名單");
+  row.request_count = Math.max(0, (Number(row.request_count) || 0) + delta);
+  localStorage.setItem(RETIRED_LS_KEY, JSON.stringify(rows));
+  return row.request_count;
 }
 
 /* 管理員 SET：on=true 標記已下架（同時收起書架）；on=false 重新上架。
@@ -1149,7 +1182,8 @@ async function adminSetRetired(app, on) {
     r.appId !== app._id && String(r.deepKey || "").toLowerCase() !== key);
   if (on) {
     rows.unshift({
-      appId: app._id, deepKey: key, name: String(app.name || "未命名項目"),
+      id: "demo-" + Date.now() + "-" + Math.random().toString(36).slice(2),
+      appId: app._id, deepKey: key, name: String(app.name || "未命名項目"), request_count: 0,
       date: new Date().toISOString().slice(0, 10),
       listedAt: app.created_at || new Date().toISOString()
     });
