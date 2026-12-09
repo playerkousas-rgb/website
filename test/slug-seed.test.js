@@ -100,7 +100,7 @@ assert.match(appJs, /function appSlug\(app\)\s*\{[^}]*app\.slug \|\| app\._id/,
 
 /* ── 6) 分享出口唔准派子站直連 ─────────────────────────────── */
 assert.ok(!/writeText\(_currentShareApp\.url\)/.test(appJs), "複製分享唔可以派子站網址");
-assert.ok(/share-modal-url[\s\S]{0,120}appDeepLink\(app\)/.test(appJs), "分享面板網址一定要用 appDeepLink(app)");
+assert.ok(/share-modal-url[\s\S]{0,120}appShareLink\(app\)/.test(appJs), "分享面板網址要按項目類型揀連結");
 
 console.log("✅ slug-seed: 67+ 條種子全部符合 DB CHECK、無重複、無 -git-／preview 網址；"
   + "docs/51 §1.1 五隻（card／scoutdesign／skw-radar-hunt2／skw-score／veritas）全部有覆蓋；"

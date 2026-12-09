@@ -126,7 +126,7 @@ function fakeEl(id) {
       add(c) { set.add(c); }, remove(c) { set.delete(c); }, contains(c) { return set.has(c); }
     },
     querySelector() { return fakeEl("q"); }, querySelectorAll() { return []; },
-    addEventListener() {}, removeEventListener() {}, setAttribute() {}, getAttribute() { return null; },
+    listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, removeEventListener() {}, setAttribute() {}, getAttribute() { return null; },
     removeAttribute() {}, appendChild() {}, remove() {}, focus() {}, blur() {}, scrollIntoView() {},
     closest() { return null; }, contains() { return false; }, showModal() {}, close() {}, reset() {},
     get elements() { return {}; }, getContext() { return { drawImage() {} }; },
@@ -139,11 +139,13 @@ function fakeEl(id) {
 const DB = {
   pages: [
     { id: "apps", label: "小工具 Apps", icon: "🧰", enabled: true, sort_order: 0 },
-    { id: "cards", label: "學習圖卡", icon: "🃏", enabled: true, sort_order: 1 }
+    { id: "cards", label: "學習圖卡", icon: "🃏", enabled: true, sort_order: 1 },
+    { id: "links", label: "有用連結", icon: "🔗", enabled: true, sort_order: 2 }
   ],
   categories: [
     { name: "小工具", icon: "🧰", page: "apps", sort_order: 0 },
-    { name: "圖卡", icon: "🃏", page: "cards", sort_order: 0 }
+    { name: "圖卡", icon: "🃏", page: "cards", sort_order: 0 },
+    { name: "網站", icon: "🔗", page: "links", sort_order: 0 }
   ],
   apps: [
     {
@@ -160,6 +162,14 @@ const DB = {
       id: "a3", name: "童軍圖卡", url: "https://cub-book.vercel.app/", slug: "cub-book",
       description: "圖卡內容", category: "圖卡", page: "cards", visible: true, featured: true,
       tags: [], clicks: 0, stars: 0, hearts: 0, sort_order: 0, created_at: "2026-09-03"
+    },
+    {
+      id: "l1", name: "外部網站", url: "https://example.org/path?x=1&y=2#section", slug: "outside",
+      description: "外部資源", category: "網站", page: "links", visible: true, tags: [], clicks: 0
+    },
+    {
+      id: "l2", name: "舊網站投稿", url: "https://example.net/resource", slug: "legacy-link",
+      description: "[網站分享｜有用連結 › 其他] 說明", category: "小工具", page: "apps", visible: true, tags: [], clicks: 0
     },
     {
       id: "a4", name: "已收起嘅工具", url: "https://hidden.vercel.app/", slug: "hidden-one",
@@ -271,6 +281,36 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   home.els["sheet-open"].onclick();
   assert.equal(home.location.href, "https://hm20c.vercel.app/", "sheet「開啟」仍然要直入子站");
 
+  // 「有用連結」及舊網站投稿一律使用原址，其他分頁保留商店連結。
+  const original = "https://example.org/path?x=1&y=2#section";
+  const external = { _id: "l1", slug: "outside", page: "links", url: original, name: "外部網站" };
+  assert.equal(home.ctx.appShareLink(external), original);
+  assert.equal(home.ctx.appShareLink({ page: "apps", description: "[網站分享｜有用連結 › 其他] 說明", url: "https://example.net/resource" }), "https://example.net/resource");
+  assert.equal(home.ctx.appShareLink({ page: "links", url: "javascript:alert(1)" }), "");
+  assert.equal(home.ctx.appShareLink({ page: "links", url: "/relative" }), "");
+  assert.equal(home.ctx.appShareLink({ page: "apps", slug: "hm20c", url: original }), "https://scoutappstore.vercel.app/?app=hm20c");
+  home.ctx.openShareModal("l1");
+  assert.equal(home.els["share-modal-url"].value, original);
+  assert.ok(decodeURIComponent(home.els["share-modal-qr"].src).includes(original));
+  let copied;
+  home.ctx.navigator.clipboard.writeText = async (text) => { copied = text; };
+  home.ctx.copyShareUrl();
+  await wait(0);
+  assert.equal(copied, original);
+  vm.runInContext('REG = [{ _id: "l1", slug: "outside", page: "links", url: "https://example.org/path?x=1&y=2#section", name: "外部網站" }]', home.ctx);
+  assert.ok(home.ctx.cardHTML(0, 0).includes('href="https://example.org/path?x=1&amp;y=2#section"'));
+  assert.ok(home.ctx.chartHTML([external]).includes('href="https://example.org/path?x=1&amp;y=2#section"'));
+  let prevented = false;
+  home.els.sections.listeners.click({ target: { closest: (selector) => selector === ".gh-badge" ? null : { dataset: { idx: "0" } } }, button: 0, preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(home.location.href, original, "普通撳卡要直達原網站");
+  // 舊的商店深層連結仍可開詳情，避免舊書籤失效。
+  const oldLink = boot("?app=outside");
+  await wait(80);
+  assert.equal(oldLink.els["sheet-name"].textContent, "外部網站");
+  oldLink.els["sheet-open"].onclick();
+  assert.equal(oldLink.location.href, original);
+
   /* 2) ?app=<slug>：開該 App 詳情 */
   const deep = boot("?app=hm20c");
   await wait(80);
@@ -304,5 +344,5 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.equal(from.els["app-sheet"].hidden, false, "有 ?from= 都照樣開到詳情");
   assert.equal(from.els["sheet-name"].textContent, "行軍地圖計算");
 
-  console.log("✅ deeplink: 分享／QR／卡片一律指 APP STORE、?app= 開詳情、打錯返首頁、visible=false 開唔到、子站入口照舊（全部通過）");
+  console.log("✅ deeplink: 自家項目保留深層連結，第三方網站直連及分享原址，舊連結仍有效");
 })().catch((e) => { console.error(e); process.exitCode = 1; });

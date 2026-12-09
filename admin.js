@@ -459,16 +459,17 @@ const ADMIN = {
   copyLink(id) {
     const a = this.findApp(id);
     if (!a) return;
-    const link = (typeof appDeepLink === "function")
-      ? appDeepLink(a)
+    const link = (typeof appShareLink === "function")
+      ? appShareLink(a)
       : "https://scoutappstore.vercel.app/?app=" + encodeURIComponent(a.slug || a._id || "");
+    if (!link) { alert("連結網址無效，請先編輯並填上完整的 HTTP / HTTPS 網址。"); return; }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(link).then(() => {
         if (typeof showToast === "function") showToast("已複製：" + link);
-        else alert("已複製深層連結：\n" + link);
-      }).catch(() => prompt("複製呢條深層連結：", link));
+        else alert("已複製連結：\n" + link);
+      }).catch(() => prompt("複製呢條連結：", link));
     } else {
-      prompt("複製呢條深層連結：", link);
+      prompt("複製呢條連結：", link);
     }
   },
   close() { history.replaceState(null, "", location.pathname + location.search); location.reload(); },
@@ -1060,7 +1061,7 @@ function itemRowHTML(a) {
     <span class="u" title="${esc(a.note || "")}">${esc(a.url)}${!a.slug ? " · 未設代號" : ""}${a.note ? " · " + svgIcon("pin") : ""}${a.clicks ? ` · ${svgIcon("flame")} ${a.clicks} 次` : ""}${a.stars ? ` · ${svgIcon("star")} ${a.stars}` : ""}${a.hearts ? ` · ${svgIcon("heart")} ${a.hearts}` : ""}</span>
     <div class="admin-app-actions">
       <button class="mini-btn primary" data-act="item-open" data-id="${a._id}" title="直連開啟這個 App（不受「隱藏」／分頁開關影響，只係後台見到）">${svgIcon("external")} 直連</button>
-      <button class="mini-btn" data-act="item-copy" data-id="${a._id}" title="${a.visible === false ? "複製深層連結（注意：目前隱藏中，公開後先開到）" : "複製呢個項目嘅 APP STORE 分享連結"}">${svgIcon("link")} 連結</button>
+      <button class="mini-btn" data-act="item-copy" data-id="${a._id}" title="${a.page === "links" || /^\[網站分享｜/.test(a.description || "") ? "複製原網站連結" : a.visible === false ? "複製深層連結（注意：目前隱藏中，公開後先開到）" : "複製呢個項目嘅 APP STORE 分享連結"}">${svgIcon("link")} 連結</button>
       <button class="mini-btn${a.featured ? " primary" : ""}" data-act="item-feature" data-id="${a._id}" data-dir="${a.featured ? 0 : 1}" title="${a.featured ? "取消今期推廣" : "設為今期推廣（會喺公開版頂部做大圖推薦）"}">${a.featured ? svgIcon("check") + " 推廣中" : svgIcon("sparkle") + " 今期推廣"}</button>
       <button class="mini-btn iconish" data-act="item-move" data-id="${a._id}" data-dir="-1" title="上移">▲</button>
       <button class="mini-btn iconish" data-act="item-move" data-id="${a._id}" data-dir="1" title="下移">▼</button>
