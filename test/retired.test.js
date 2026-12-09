@@ -236,6 +236,61 @@ function boot(search, opts = {}) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  // 頂部分頁：有用連結後面係已下架，即使冇下架名單仍有入口。
+  const navDB = freshDB();
+  navDB.pages.push({ id: "links", label: "有用連結", icon: "🔗", enabled: true, sort_order: 2 });
+  navDB.categories.push({ name: "網站", page: "links", sort_order: 0 });
+  navDB.apps.push({ id: "l1", name: "參考網站", url: "https://example.org", category: "網站", page: "links", visible: true, tags: [] });
+  const nav = boot("", { DB: navDB });
+  await wait(90);
+  const navHTML = nav.els["page-nav"].innerHTML;
+  assert.ok(navHTML.indexOf('data-page="links"') < navHTML.indexOf('data-page="__retired"'));
+  assert.match(navHTML, /data-page="__retired"/);
+  nav.ctx.switchPage("__retired");
+  assert.match(nav.els["page-nav"].innerHTML, /page-btn on" data-page="__retired"/);
+  assert.match(nav.els.sections.innerHTML, /舊點名冊/);
+  assert.match(nav.els.sections.innerHTML, /data-retired-action="favorite"/);
+  assert.match(nav.els.sections.innerHTML, /data-retired-action="heart"/);
+  assert.match(nav.els.sections.innerHTML, /data-retired-action="request"/);
+  assert.doesNotMatch(nav.els.sections.innerHTML, /href=|行軍地圖計算|已收起但未上架/);
+  assert.equal(nav.els["retired-shelf"].hidden, true);
+  assert.equal(nav.els["tag-row"].hidden, true);
+  assert.equal(nav.els["sort-row"].hidden, true);
+  assert.equal(nav.ctx.updateBnavState(), "");
+  // 同一套事件委派可喺新分頁收藏、讚好同要求上架。
+  const navClick = (action) => nav.els.sections.listeners.click({
+    target: { closest: () => ({ dataset: { retiredAction: action, key: "old-tool" } }) },
+    preventDefault() {}
+  });
+  navClick("favorite");
+  navClick("heart");
+  navClick("request");
+  await wait(0);
+  assert.equal(nav.ctx.isFavorite("old-1"), true);
+  assert.equal(nav.ctx.isHearted("old-1"), true);
+  assert.equal(nav.DB.retired_apps[0].request_count, 3);
+  nav.els.search.value = "不匹配";
+  nav.ctx.render();
+  assert.match(nav.els.sections.innerHTML, /搵唔到符合搜尋/);
+  assert.doesNotMatch(nav.els.sections.innerHTML, /舊點名冊/);
+  nav.els.search.value = "點名";
+  nav.ctx.render();
+  assert.match(nav.els.sections.innerHTML, /舊點名冊/);
+  nav.els.search.value = "";
+  nav.ctx.switchPage("links");
+  assert.match(nav.els.sections.innerHTML, /參考網站/);
+  assert.doesNotMatch(nav.els.sections.innerHTML, /已下架工具/);
+  assert.equal(nav.els["retired-shelf"].hidden, false);
+  nav.ctx.switchPage("__retired");
+  nav.ctx.handleBnav("fav");
+  assert.match(nav.els.sections.innerHTML, /已下架的收藏/);
+  assert.ok(!nav.get("retiredView"));
+  const emptyNav = boot("", { DB: (() => { const d = freshDB(); d.retired_apps = []; return d; })() });
+  await wait(90);
+  emptyNav.ctx.switchPage("__retired");
+  assert.match(emptyNav.els.sections.innerHTML, /暫時沒有已下架工具/);
+  assert.match(emptyNav.els["page-nav"].innerHTML, /data-page="__retired"/);
+
   /* 3a) 舊連結對到「已下架」→ 展開專區、highlight、講明唔係故障 */
   const old = boot("?app=old-tool");
   await wait(90);

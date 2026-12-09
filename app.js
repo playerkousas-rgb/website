@@ -141,6 +141,7 @@ function findAppByDeepKey(key) {
      講明唔係故障；唔再淨係彈「搵唔到呢個 App」嚇親舊書籤／QR 用戶
    ════════════════════════════════════════════════════════════════ */
 let RETIRED = [];
+let retiredView = false;
 const RETIRED_EXPAND_KEY = "showcase-retired-expanded";
 
 function findRetiredByKey(key) {
@@ -279,6 +280,10 @@ const retiredItemsEl = document.getElementById("retired-items");
 if (retiredItemsEl) retiredItemsEl.addEventListener("click", handleRetiredAction);
 // 俾底欄「已下架」捷徑同舊深層連結用：展開、捲過去、順便解除 hero 朦朧
 function openRetiredShelf(hitKey) {
+  if (retiredView) {
+    if (typeof sectionsEl !== "undefined" && sectionsEl.scrollIntoView) sectionsEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
   const sec = document.getElementById("retired-shelf");
   if (!sec || sec.hidden) return;
   if (hitKey) renderRetired(hitKey);
@@ -618,22 +623,25 @@ function chipTxt(full, short) {
 // ── 分頁導覽 ─────────────────────────────────────────────────
 function renderPages() {
   const pages = enabledPages();
-  pageNavEl.hidden = pages.length < 2;
-  if (!pages.length) { ACTIVE_PAGE = null; pageNavEl.innerHTML = ""; measurePanes(); return; }
-  if (!pageById(ACTIVE_PAGE) || !pageById(ACTIVE_PAGE).enabled) {
+  // 「已下架」係固定入口，唔係資料庫分頁，放喺有用連結後面。
+  const tabs = pages.slice();
+  const linksIndex = tabs.findIndex((p) => p.id === "links" || (p.label && p.label.includes("連結")));
+  tabs.splice(linksIndex < 0 ? tabs.length : linksIndex + 1, 0, { id: "__retired", label: "已下架" });
+  pageNavEl.hidden = false;
+  if (pages.length && (!pageById(ACTIVE_PAGE) || !pageById(ACTIVE_PAGE).enabled)) {
     const saved = localStorage.getItem(ACTIVE_PAGE_KEY);
     ACTIVE_PAGE = (saved && pageById(saved) && pageById(saved).enabled) ? saved : pages[0].id;
-  }
+  } else if (!pages.length) ACTIVE_PAGE = null;
+  const selected = retiredView ? "__retired" : ACTIVE_PAGE;
   pageNavEl.innerHTML =
     `<button type="button" class="page-btn" data-page="__prev" onclick="switchPage()" title="上一頁" aria-label="上一頁">‹</button>` +
-    pages.map((p) =>
-      `<button type="button" class="page-btn ${p.id === ACTIVE_PAGE ? "on" : ""}" data-page="${esc(p.id)}" onclick="switchPage('${esc(p.id)}')" title="${esc(p.label)}">` +
-      `${p.icon ? `<span class="chip-ico">${esc(p.icon)}</span>` : ""}${chipTxt(p.label, catShort(p.label))}</button>`
+    tabs.map((p) =>
+      `<button type="button" class="page-btn ${p.id === selected ? "on" : ""}" data-page="${esc(p.id)}" onclick="switchPage('${esc(p.id)}')" title="${esc(p.label)}"${p.id === selected ? ' aria-current="page"' : ""}>` +
+      `${p.id === "__retired" ? `<span class="chip-ico">${svgIcon("folder")}</span>` : p.icon ? `<span class="chip-ico">${esc(p.icon)}</span>` : ""}${chipTxt(p.label, catShort(p.label))}</button>`
     ).join("") +
     `<button type="button" class="page-btn" data-page="__next" onclick="switchPage()" title="下一頁" aria-label="下一頁">›</button>`;
-  // 上一頁/下一頁
-  const arr = pages.map((p) => p.id);
-  const i = arr.indexOf(ACTIVE_PAGE);
+  const arr = tabs.map((p) => p.id);
+  const i = arr.indexOf(selected);
   const prev = arr[i - 1], next = arr[i + 1];
   const pBtn = pageNavEl.querySelector('[data-page="__prev"]');
   const nBtn = pageNavEl.querySelector('[data-page="__next"]');
@@ -642,10 +650,25 @@ function renderPages() {
   measurePanes();
 }
 
+function leaveRetiredView() {
+  if (!retiredView) return;
+  retiredView = false;
+  renderRetired(); // 還原原有已下架專區同舊深層連結行為
+}
 function switchPage(id) {
   if (!id) return;
+  if (id === "__retired") {
+    retiredView = true;
+    bnavSection = "discover";
+    marketView = "discover";
+    activeChip = "all";
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
   const p = pageById(id);
   if (!p || !p.enabled) return;
+  leaveRetiredView();
   ACTIVE_PAGE = id;
   bnavSection = sectionOfPage(p);
   localStorage.setItem(ACTIVE_PAGE_KEY, id);
@@ -809,8 +832,36 @@ function renderSortRow() {
     }).join("");
 }
 
+// 已下架分頁只用公開名單，不讀取或連去隱藏工具的網址。
+function renderRetiredPage() {
+  renderPages();
+  tagRowEl.hidden = true;
+  if (sortRowEl) sortRowEl.hidden = true;
+  chipsEl.innerHTML = "";
+  REG.length = 0;
+  const hero = document.getElementById("hero-spotlight");
+  if (hero) hero.hidden = true;
+  const shelf = document.getElementById("retired-shelf");
+  if (shelf) shelf.hidden = true; // 同一名單唔好重複顯示
+  const q = searchEl.value.trim().toLowerCase();
+  searchClear.classList.toggle("show", !!q);
+  const rows = RETIRED.filter((r) => !q || r.name.toLowerCase().includes(q));
+  sectionsEl.innerHTML = `<section class="shelf-sec retired-page" aria-label="已下架工具">
+    <div class="sec-head"><h2>${svgIcon("folder")} 已下架</h2><span class="num">${rows.length}</span></div>
+    <p class="retired-note">${esc(retiredCopy("lead", "以下工具已下架，唔係故障。"))} ${esc(retiredCopy("hint", ""))}</p>
+    ${rows.length ? `<ul class="retired-items">${rows.map((r) => retiredItemHTML(r)).join("")}</ul>` : `<p class="retired-note">${q ? "搵唔到符合搜尋嘅已下架工具。" : "暫時沒有已下架工具。"}</p>`}
+  </section>`;
+  emptyEl.style.display = "none";
+  const act = document.getElementById("empty-action");
+  if (act) { act.hidden = true; act.innerHTML = ""; }
+  measurePanes();
+  updateBnavState();
+}
+
 // ── 主要渲染 ─────────────────────────────────────────────────
 function render() {
+  if (!SITES) return;
+  if (retiredView) { renderRetiredPage(); return; }
   // 底欄「連結／教學工具」專區：只顯示專區自己嘅內容。
   // 專區未開放（分頁關閉或未有公開項目）→ 佔位提示，唔兜底顯示其他分頁嘅分類。
   if (bnavSection === "links" || bnavSection === "tools") {
@@ -979,7 +1030,7 @@ async function main() {
     // 已下架名單（管理員喺後台 SET）；未跑 migration／讀失敗 → 空陣列，唔影響書架。
     RETIRED = (typeof loadRetired === "function") ? await loadRetired().catch(() => []) : [];
     renderRetired();
-    if (activeChip === "fav") render(); // 名單係首次 render 之後先載入
+    if (retiredView || activeChip === "fav") render(); // 名單係首次 render 之後先載入
     try {
       setRetiredExpanded(localStorage.getItem(RETIRED_EXPAND_KEY) === "1");
     } catch { setRetiredExpanded(false); }
@@ -1191,7 +1242,9 @@ function renderBnavPlaceholder(section) {
 
 function updateBnavState() {
   let activeNav = "discover";
-  if (typeof marketView !== "undefined" && marketView === "charts") {
+  if (retiredView) {
+    activeNav = ""; // 頂部獨立分頁，唔誤亮底欄嘅連結／分類。
+  } else if (typeof marketView !== "undefined" && marketView === "charts") {
     activeNav = "charts";
   } else if (typeof activeChip !== "undefined" && activeChip === "fav") {
     activeNav = "fav";
@@ -1209,6 +1262,7 @@ function updateBnavState() {
 }
 
 function handleBnav(target) {
+  if (["discover", "links", "tools", "charts", "fav"].includes(target)) leaveRetiredView();
   // 轉去「商店」分頁（分類／排行榜／收藏都係以商店為基礎）
   const goHome = () => {
     if ((bnavSection === "links" || bnavSection === "tools") && !sectionPageFor(bnavSection)) {
